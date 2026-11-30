@@ -79,8 +79,16 @@ The master copy is this repository. Edit `app.py` / `static/index.html`, then:
 SSHPASS='<root password>' ./deploy.sh   # password auth
 ```
 
-`deploy.sh` runs `py_compile` + `node --check`, backs the remote up to `/opt/backup/`,
-copies the two files to `/opt/nerfstudio-web/`, restarts `nerfstudio-web`.
+`deploy.sh` bumps the patch version (`APP_VERSION`, e.g. v1.1.0 → v1.1.1), runs
+`py_compile` + `node --check`, backs the remote up to `/opt/backup/`, copies the two
+files to `/opt/nerfstudio-web/`, restarts `nerfstudio-web`, then commits, pushes `main`
+and tags `v<version>`.
+
+```bash
+./deploy.sh              # bump + deploy + commit + push + tag
+./deploy.sh --no-bump    # deploy only, keep the version
+./deploy.sh --no-push    # deploy only, no git side effects
+```
 
 ### SSO
 
@@ -204,8 +212,15 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 SSHPASS='<70 的 root 密码>' ./deploy.sh   # 密码方式
 ```
 
-脚本会：本地 `py_compile` + `node --check` 校验 → 备份远端旧版到 `/opt/backup/` →
-scp `app.py` 与 `static/index.html` 到 `/opt/nerfstudio-web/` → 重启 `nerfstudio-web`。
+脚本会：**补丁版本号 +1**（`APP_VERSION`，如 v1.1.0 → v1.1.1）→ 本地 `py_compile` +
+`node --check` 校验 → 备份远端旧版到 `/opt/backup/` → scp `app.py` 与 `static/index.html`
+到 `/opt/nerfstudio-web/` → 重启 `nerfstudio-web` → 提交并推送 `main`、打标签 `v<版本>`。
+
+```bash
+./deploy.sh              # 升级 + 部署 + 提交 + 推送 + 打标签
+./deploy.sh --no-bump    # 只部署，不升版本号
+./deploy.sh --no-push    # 只部署，不动 git
+```
 
 ### SSO 配置
 
