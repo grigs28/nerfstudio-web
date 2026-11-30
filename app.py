@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.10"
+APP_VERSION = "1.1.11"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -179,23 +179,23 @@ def login_failed(ip: str) -> None:
 _AUTH_CSS = """
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0c0e;color:#e9e7e2;
- font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+ font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
  background-image:radial-gradient(800px 400px at 70% -10%,rgba(232,163,61,.12),transparent 60%),
                   radial-gradient(600px 320px at 10% 110%,rgba(76,201,192,.05),transparent 60%)}
 .wrap{width:min(380px,92vw);background:#161619;border:1px solid #2a2a2f;border-radius:14px;padding:26px 24px}
 .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#e8a33d,#4cc9c0);margin-bottom:14px;box-shadow:0 0 16px rgba(232,163,61,.35)}
-h1{font-size:17px;margin:0 0 2px}
-.sub{font:11px ui-monospace,Menlo,monospace;color:#9a968e;letter-spacing:1.3px;text-transform:uppercase;margin-bottom:18px}
+h1{font-size:18px;margin:0 0 2px}
+.sub{font:12px ui-monospace,Menlo,monospace;color:#9a968e;letter-spacing:1.3px;text-transform:uppercase;margin-bottom:18px}
 .tabs{display:flex;gap:8px;margin-bottom:16px}
 .tab{flex:1;background:#1e1e22;border:1px solid #2a2a2f;color:#9a968e;border-radius:8px;padding:7px;font:inherit;cursor:pointer}
 .tab.on{background:#2a2418;border-color:#e8a33d;color:#f5d9ac}
-label{display:block;margin-bottom:12px;font-size:12.5px;color:#9a968e}
+label{display:block;margin-bottom:12px;font-size:13.5px;color:#9a968e}
 input{display:block;width:100%;margin-top:5px;background:#101012;border:1px solid #2a2a2f;color:#e9e7e2;border-radius:8px;padding:9px 11px;font:inherit}
 input:focus{outline:2px solid #e8a33d;outline-offset:1px}
 button.primary,a.primary{display:flex;align-items:center;justify-content:center;width:100%;background:#e8a33d;border:1px solid #e8a33d;color:#1b1409;font-weight:600;border-radius:8px;padding:10px;font:inherit;cursor:pointer;text-decoration:none}
 button.primary:hover,a.primary:hover{background:#f2b355}
-.err{color:#e06060;font-size:12.5px;margin-top:10px;min-height:18px}
-.hint{color:#9a968e;font-size:12.5px;line-height:1.7}
+.err{color:#e06060;font-size:13.5px;margin-top:10px;min-height:18px}
+.hint{color:#9a968e;font-size:13.5px;line-height:1.7}
 """
 
 
@@ -802,14 +802,14 @@ def logout(request: Request):
 EDITOR_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>SuperSplat 编辑</title>
 <style>
-body{margin:0;height:100vh;background:#05070A;color:#E4F4FF;font:13px/1.6 "PingFang SC",system-ui,sans-serif;overflow:hidden}
+body{margin:0;height:100vh;background:#05070A;color:#E4F4FF;font:14px/1.6 "PingFang SC",system-ui,sans-serif;overflow:hidden}
 iframe{width:100%;height:100%;border:0;display:block;background:#05070A}
 #pill{position:fixed;left:14px;top:14px;z-index:5;background:rgba(10,16,22,.92);border:1px solid rgba(0,240,255,.35);
-  color:#9fd7e6;padding:8px 14px;border-radius:8px;font-family:ui-monospace,monospace;font-size:12px;max-width:70vw}
+  color:#9fd7e6;padding:8px 14px;border-radius:8px;font-family:ui-monospace,monospace;font-size:13px;max-width:70vw}
 #pill b{color:#fff}
 #log{position:fixed;left:14px;bottom:14px;right:14px;max-height:38vh;overflow:auto;z-index:6;display:none;
   background:rgba(8,12,17,.96);border:1px solid rgba(255,46,77,.5);color:#ffd7dd;
-  padding:10px 12px;border-radius:8px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap}
+  padding:10px 12px;border-radius:8px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre-wrap}
 #log.on{display:block}
 #log .t{color:#FF2E88}
 </style></head><body>
@@ -912,13 +912,13 @@ def me(request: Request):
 VIEWER_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>3D 查看器</title>
 <style>
-body{margin:0;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f1115;color:#e6e9ef}
+body{margin:0;font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f1115;color:#e6e9ef}
 header{padding:10px 16px;border-bottom:1px solid #262b36;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-a{color:#4c8dff}.hint{color:#9aa4b2;font-size:12px}
+a{color:#4c8dff}.hint{color:#9aa4b2;font-size:13px}
 iframe{width:100%;height:calc(100vh - 56px);border:0;display:block;background:#000}
 code{background:#171a21;padding:1px 5px;border-radius:4px}
 #down{display:none;padding:60px 24px;text-align:center;color:#cfd6e4}
-#down h2{font-size:18px;margin:0 0 10px;color:#fff}
+#down h2{font-size:19px;margin:0 0 10px;color:#fff}
 #down p{margin:6px 0}
 </style></head><body>
 <header>
