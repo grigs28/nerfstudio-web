@@ -283,7 +283,8 @@ const ICON = {
   logout:'<path d="M9 21H6a2 2 0 01-2-2V5a2 2 0 012-2h3"/><path d="M16 17l5-5-5-5M21 12H9"/>',
   log:'<path d="M4 6h16M4 12h16M4 18h10"/>',
   image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>',
-  check:'<path d="M20 6L9 17l-5-5"/>'
+  check:'<path d="M20 6L9 17l-5-5"/>',
+  close:'<path d="M6 6l12 12M18 6L6 18"/>'
 };
 function svgIcon(name, size = 16) {
   return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ''}</svg>`;
@@ -392,7 +393,6 @@ function openParams(scene) {
       presetRow.append(b);
     });
     const save = btn('保存训练参数', 'check', 'primary');
-    save.style.marginTop = '14px';
     save.onclick = () => {
       saveTrainParams({
         quality: qSel.value, model: mSel.value,
@@ -401,13 +401,18 @@ function openParams(scene) {
       });
       toast('训练参数已保存'); mask.remove(); refresh();
     };
+    const cancel = btn('取消', 'close');
+    cancel.onclick = () => mask.remove();
+    const foot = el('div', {class: 'row'});
+    foot.style.marginTop = '14px';
+    foot.append(save, cancel);
     body.append(
       field('一键预设', presetRow, '点一下套用整套参数，之后每一项都可以再改'),
       field('清晰度', qSel, '标准=自动降采样(≈1024px)；高清=1/2(≈2048px)；超清=原图'),
       field('模型', mSel, 'big 高斯约 2.7 倍，质量更好但显存/时间明显增加'),
       field('训练步数', stepsIn, '7k 最少；30k 推荐；50k~100k 高质量'),
       field('高级选项', adv, '少剔除弱高斯 + 尺度正则，减少空洞和尖刺，显存略增'),
-      save);
+      foot);
   };
 
   /* ── 生成位姿参数 ── */
@@ -447,7 +452,6 @@ function openParams(scene) {
     dsIn.value = p.downscales == null ? 3 : p.downscales;
     dsIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
     const save = btn('保存位姿参数', 'check', 'primary');
-    save.style.marginTop = '14px';
     save.onclick = () => {
       const raw = [...cropRow.querySelectorAll('input')].map(x => parseInt(x.value || '0', 10));
       if (raw.some(v => !Number.isFinite(v) || v < 0 || v > 40)) {
@@ -459,13 +463,18 @@ function openParams(scene) {
       });
       toast('位姿参数已保存'); mask.remove(); refresh();
     };
+    const cancel = btn('取消', 'close');
+    cancel.onclick = () => mask.remove();
+    const foot = el('div', {class: 'row'});
+    foot.style.marginTop = '14px';
+    foot.append(save, cancel);
     body.append(
       field('匹配方式', match, '自动：视频抽帧场景用「顺序」，其余用「词袋」。穷举最准但 O(N²)，只适合 <100 张'),
       field('相机类型', cam, '手机主摄选「透视」；全景相机选「全景」；鱼眼镜头选「鱼眼」'),
       field('内参优化', refineLab, '开：平差时一并优化焦距/畸变，通常更准；关可加快速度'),
       field('边缘裁剪（%）', cropRow, '裁掉画面四边，常用于去掉手机广角的畸变边和入镜的手/脚'),
       field('降采样层数', dsIn, '默认 3（生成 1/2、1/4、1/8 副本）；0 表示不生成'),
-      save);
+      foot);
   };
 
   bTrainTab.onclick = renderTrain;
