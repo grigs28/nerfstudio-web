@@ -998,14 +998,13 @@ async function resolveConflict(action) {
 
 async function delAllImages() {
   if (!currentScene) return;
-  if (!confirm('删除这个场景的全部照片和源视频？缩略图和判重记录也会清空。位姿与训练结果不会删除，但需要重新上传素材并重新生成位姿。')) return;
+  const ok = confirm('清空这个场景的全部素材和结果？\n\n会删除：照片、缩略图、源视频、位姿（COLMAP）、所有训练结果（模型 / ply / 日志）。\n会保留：场景本身和参数设置。\n\n不可恢复，确定继续？');
+  if (!ok) return;
   try {
     const r = await api('/api/scenes/' + encodeURIComponent(currentScene) + '/images', {method: 'DELETE'});
-    const extra = r.videos ? `、${r.videos} 个视频` : '';
-    toast(r.processed ? `已删除 ${r.deleted} 张照片${extra}；位姿已过期，请重新生成位姿`
-                      : `已删除 ${r.deleted} 张照片${extra}`, 8000);
+    toast(`已清空：${r.deleted} 张照片、${r.videos || 0} 个视频、${r.runs || 0} 次训练结果`, 8000);
     sceneImages = []; refresh();
-  } catch (e) { toast('删除失败：' + e.message); }
+  } catch (e) { toast('清空失败：' + e.message); }
 }
 
 async function delImage(scene, fname) {

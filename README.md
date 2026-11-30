@@ -48,7 +48,7 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
 - Pose and training parameters are stored **per scene** on the server (`data/<scene>/params.json`), so every user and browser sees the same settings.
 - Pose parameters: matching method, camera type, intrinsic refinement, crop, downscale levels.
 - Training presets (fast / standard / HD / high quality / ultra) with per-field overrides.
-- Per-scene thumbnails, single photo deletion, bulk photo deletion (also removes source videos), scene deletion (removes all files).
+- Per-scene thumbnails, single photo deletion, **clear scene** (deletes photos, thumbnails, source videos, COLMAP poses and all training outputs in one click; the scene and its parameters stay), scene deletion.
 - Live job log, progress bar, embedded Viser viewer link.
 - Built-in SuperSplat: 3.x (WebGPU) when available, 2.x (WebGL) otherwise.
 
@@ -194,7 +194,7 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 - 位姿与训练参数**跟随场景保存**（服务端 `data/<场景>/params.json`），换浏览器、换人打开都是同一份。
 - 位姿参数：匹配方式、相机类型、内参优化、边缘裁剪、降采样层数。
 - 训练一键预设（极速 / 标准 / 高清 / 高质量 / 超清），每项都可再改。
-- 场景封面缩略图、单张删除、一键全部删除照片（同时删除源视频）、场景删除（清理全部文件）。
+- 场景封面缩略图、单张删除；**一键清空场景**（照片、缩略图、源视频、COLMAP 位姿、全部训练结果一次清掉，保留场景与参数）；场景删除。
 - 实时任务日志、进度条、查看器入口。
 - 内置 SuperSplat：有 WebGPU 用 3.x，否则自动退回 2.x（WebGL）。
 

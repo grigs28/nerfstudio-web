@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.1.7"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1165,36 +1165,92 @@ def scene_images(name: str):
     return {"count": len(items), "images": items}
 
 
+def clear_scene_data(name: str) -> dict:
+    """清空场景的素材与结果：照片、缩略图、源视频、位姿产物、训练输出、临时 stage。
+    保留：场景目录本身、meta.json（显示名）、params.json（参数）、空的 logs/。"""
+    d = scene_dir(name)
+    stats = {"photos": 0, "videos": 0, "runs": 0}
+
+    def count_files(p: Path) -> int:
+        try:
+            return sum(1 for f in p.iterdir() if f.is_file())
+        except OSError:
+            return 0
+
+    if (d / "upload").is_dir():
+        stats["photos"] = len(list_images(name))
+    if (d / "videos").is_dir():
+        stats["videos"] = count_files(d / "videos")
+
+    # 照片/缩略图/视频/位姿目录整体清掉，再建空目录（上传与任务路径继续可用）
+    for sub in ("upload", "thumbs", "videos", "images", "images_2", "images_4",
+                "images_8", "colmap"):
+        p = d / sub
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+    for fn in ("transforms.json", "sparse_pc.ply", "dataparser_transforms.json", "hashes.json"):
+        try:
+            (d / fn).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    # 训练用的临时数据目录 data/_train/<场景>-<时间>
+    stage_root = DATA / "_train"
+    if stage_root.is_dir():
+        for p in stage_root.glob(name + "-*"):
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+
+    # 训练结果：outputs/<场景>/<时间>/（模型、ply、导出）；logs 目录保留但清空
+    o = out_dir(name)
+    if o.is_dir():
+        for p in o.iterdir():
+            if p.name == "logs":
+                continue
+            if p.is_dir():
+                stats["runs"] += 1
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+        lg = o / "logs"
+        if lg.is_dir():
+            for f in lg.iterdir():
+                if f.is_file():
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
+    return stats
+
+
 @app.delete("/api/scenes/{name}/images")
 def delete_all_images(name: str, request: Request):
-    """删除该场景全部照片与源视频（缩略图、哈希一并清理；位姿/训练结果不动）"""
+    """清空场景：照片、源视频、位姿（COLMAP）、训练结果全部删除；场景与参数保留"""
     ensure_admin(request)
     if not NAME_RE.match(name):
         raise HTTPException(400, "非法名字")
     if not scene_dir(name).exists():
         raise HTTPException(404, "没有这个场景")
-    deleted = 0
-    for p in list_images(name):
-        try:
-            p.unlink()
-            deleted += 1
-            (thumbs_dir(name) / (p.stem + ".jpg")).unlink(missing_ok=True)
-        except OSError:
-            pass
-    videos = 0
-    vdir = scene_dir(name) / "videos"
-    if vdir.is_dir():
-        for p in vdir.iterdir():
-            if p.is_file():
-                try:
-                    p.unlink()
-                    videos += 1
-                except OSError:
-                    pass
-    save_hashes(name, {})
-    return {"ok": True, "deleted": deleted, "videos": videos,
-            "images": len(list_images(name)),
-            "processed": (scene_dir(name) / "transforms.json").exists()}
+    # 有任务在跑或正在上传/抽帧时不清理，避免删一半
+    with _lock:
+        busy = any(j.get("status") == "running" and j.get("scene") == name
+                   for j in _jobs.values())
+    if busy:
+        raise HTTPException(409, "这个场景有任务在运行，先停止再清空")
+    up = scene_dir(name) / "upload"
+    if up.is_dir() and any(p.name.startswith(".ingest-") for p in up.iterdir()):
+        raise HTTPException(409, "这个场景正在上传/抽帧，完成后再清空")
+
+    stats = clear_scene_data(name)
+    return {"ok": True, "deleted": stats["photos"], "videos": stats["videos"],
+            "runs": stats["runs"], "images": 0, "processed": False}
 
 
 @app.delete("/api/scenes/{name}/images/{fname}")
