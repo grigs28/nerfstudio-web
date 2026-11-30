@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.7"
+APP_VERSION = "1.1.8"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1747,6 +1747,23 @@ def _start_detached(job, inner: str, log_path: Path, exit_path: Path):
     threading.Thread(target=_watch_detached, args=(job, exit_path), daemon=True).start()
 
 
+def check_process_quality(name: str) -> tuple[bool, str]:
+    """COLMAP 退出码 0 不代表位姿可用：检查 transforms.json 实际匹配帧数。
+    低于照片数的 20%（至少 10 张）判为失败，避免界面误报「已完成」。"""
+    t = scene_dir(name) / "transforms.json"
+    if not t.exists():
+        return False, "没有生成 transforms.json，位姿失败"
+    try:
+        n = len(json.loads(t.read_text("utf-8")).get("frames", []))
+    except Exception:  # noqa: BLE001
+        return False, "transforms.json 无法解析"
+    photos = len(list_images(name))
+    need = max(10, int(photos * 0.2)) if photos else 10
+    if n < need:
+        return False, f"COLMAP 只匹配到 {n}/{photos} 张（需 ≥{need}），位姿不可用，请检查素材或换匹配方式"
+    return True, f"匹配 {n}/{photos} 张"
+
+
 def _watch_detached(job, exit_path: Path):
     for _ in range(30):
         time.sleep(1)
@@ -1782,7 +1799,12 @@ def _watch_detached(job, exit_path: Path):
         job["status"] = "stopped"
         job["message"] = "已手动停止"
     elif rc == 0:
-        job["status"] = "succeeded"
+        if job.get("action") == "process":
+            ok, msg = check_process_quality(job.get("scene") or "")
+            job["status"] = "succeeded" if ok else "failed"
+            job["message"] = msg
+        else:
+            job["status"] = "succeeded"
     else:
         job["status"] = "failed"
         job["message"] = f"退出码 {rc}"
