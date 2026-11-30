@@ -313,16 +313,25 @@ function toast(t, ms = 3000) {
   clearTimeout(window._t); window._t = setTimeout(() => m.style.display = 'none', ms);
 }
 
-/* ---------- 训练参数（含一键预设） ---------- */
-function trainParams() {
-  try { return JSON.parse(localStorage.getItem('ms_train') || '{}') || {}; } catch (e) { return {}; }
+/* ---------- 场景参数（随场景保存到 data/<场景>/params.json） ---------- */
+function legacyParams(key) {
+  try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; }
 }
-function saveTrainParams(p) { localStorage.setItem('ms_train', JSON.stringify(p)); }
-
-function processParams() {
-  try { return JSON.parse(localStorage.getItem('ms_process') || '{}') || {}; } catch (e) { return {}; }
+function sceneTrain(s) {
+  const t = s && s.params && s.params.train;
+  return t || legacyParams('ms_train');    // 老配置迁移：后端还没有时沿用浏览器里那套
 }
-function saveProcessParams(p) { localStorage.setItem('ms_process', JSON.stringify(p)); }
+function sceneProcess(s) {
+  const p = s && s.params && s.params.process;
+  return p || legacyParams('ms_process');
+}
+async function saveSceneParams(s, patch) {
+  // 只提交改动的那一部分，后端合并到已有参数
+  const r = await api(`/api/scenes/${encodeURIComponent(s.id)}/params`,
+    {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch)});
+  s.params = r.params;
+  return r.params;
+}
 
 function openParams(scene) {
   const mask = el('div');
@@ -333,7 +342,7 @@ function openParams(scene) {
   const head = el('div');
   head.innerHTML = '<b style="font-size:16px">参数设置</b>';
   const sub = el('div', {class: 'hint'});
-  sub.textContent = scene.name + ' · 设置只影响下次操作，可随时修改';
+  sub.textContent = scene.name + ' · 参数跟随场景保存，所有人看到同一份';
   sub.style.marginBottom = '12px';
 
   const tabs = el('div', {class: 'row'});
@@ -362,7 +371,7 @@ function openParams(scene) {
   const renderTrain = () => {
     bTrainTab.classList.add('primary'); bProcTab.classList.remove('primary');
     body.innerHTML = '';
-    const p = trainParams();
+    const p = sceneTrain(scene);
     const PRESETS = [
       ['极速', { quality: 'std', steps: 7000, model: 'splatfacto', cull: false, scale_reg: false }],
       ['标准', { quality: 'std', steps: 30000, model: 'splatfacto', cull: true, scale_reg: true }],
@@ -393,13 +402,16 @@ function openParams(scene) {
       presetRow.append(b);
     });
     const save = btn('保存训练参数', 'check', 'primary');
-    save.onclick = () => {
-      saveTrainParams({
+    save.onclick = async () => {
+      const train = {
         quality: qSel.value, model: mSel.value,
         steps: Math.max(500, Math.min(200000, parseInt(stepsIn.value || '30000', 10))),
         cull: cullLab._cb.checked, scale_reg: regLab._cb.checked,
-      });
-      toast('训练参数已保存'); mask.remove(); refresh();
+      };
+      try {
+        await saveSceneParams(scene, {train});
+        toast('训练参数已保存（跟随场景）'); mask.remove(); refresh();
+      } catch (e) { toast('保存失败：' + e.message); }
     };
     const cancel = btn('取消', 'close');
     cancel.onclick = () => mask.remove();
@@ -419,7 +431,7 @@ function openParams(scene) {
   const renderProc = () => {
     bProcTab.classList.add('primary'); bTrainTab.classList.remove('primary');
     body.innerHTML = '';
-    const p = processParams();
+    const p = sceneProcess(scene);
     const match = select([
       ['auto', '自动（推荐）'],
       ['vocab_tree', '词袋（100~500 张）'],
@@ -452,16 +464,19 @@ function openParams(scene) {
     dsIn.value = p.downscales == null ? 3 : p.downscales;
     dsIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
     const save = btn('保存位姿参数', 'check', 'primary');
-    save.onclick = () => {
+    save.onclick = async () => {
       const raw = [...cropRow.querySelectorAll('input')].map(x => parseInt(x.value || '0', 10));
       if (raw.some(v => !Number.isFinite(v) || v < 0 || v > 40)) {
         toast('裁剪比例需在 0~40 之间'); return;
       }
-      saveProcessParams({
+      const proc = {
         match: match.value, camera: cam.value, refine: refineLab._cb.checked,
         crop: raw.map(v => v / 100), downscales: Math.max(0, Math.min(6, parseInt(dsIn.value || '3', 10))),
-      });
-      toast('位姿参数已保存'); mask.remove(); refresh();
+      };
+      try {
+        await saveSceneParams(scene, {process: proc});
+        toast('位姿参数已保存（跟随场景）'); mask.remove(); refresh();
+      } catch (e) { toast('保存失败：' + e.message); }
     };
     const cancel = btn('取消', 'close');
     cancel.onclick = () => mask.remove();
@@ -688,8 +703,8 @@ function actionsRow(s) {
   up.style.display = 'none';
   const bUp = actionBtn(s, '', '上传照片', {icon: 'upload', onclick: () => up.click(), disabled: up.disabled});
   up.onchange = () => upload(s.id, up);
-  const bProc = actionBtn(s, 'process', '生成位姿', {icon: 'cube', onclick: () => run(s.id, 'process', processParams()), disabled: s.images === 0});
-  const TP = trainParams();
+  const bProc = actionBtn(s, 'process', '生成位姿', {icon: 'cube', onclick: () => run(s.id, 'process', sceneProcess(s)), disabled: s.images === 0});
+  const TP = sceneTrain(s);
   const resSel = el('select');
   resSel.title = '训练清晰度：标准≈1600px · 高清≈2000px · 超清=原图（可能 OOM）';
   resSel.style.cssText = 'background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
@@ -698,9 +713,10 @@ function actionsRow(s) {
     if (v === (TP.quality || 'hd')) o.selected = true;
     resSel.append(o);
   });
-  resSel.onchange = () => saveTrainParams({...trainParams(), quality: resSel.value});
+  resSel.onchange = () => saveSceneParams(s, {train: {...sceneTrain(s), quality: resSel.value}})
+    .then(() => refresh()).catch(e => toast('保存失败：' + e.message));
   const bTrain = actionBtn(s, 'train', '训练', {primary: true, icon: 'bolt', onclick: () => {
-    const p = trainParams();
+    const p = sceneTrain(s);
     run(s.id, 'train', {
       steps: p.steps || 30000, quality: p.quality || 'hd',
       model: p.model || 'splatfacto', cull: p.cull !== false, scale_reg: p.scale_reg !== false,

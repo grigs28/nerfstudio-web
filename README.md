@@ -43,6 +43,7 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
 - Duplicate detection by name + sha256; same name / different content asks before overwriting.
 - Background jobs via `docker exec -d` + `.exit` sentinel; survives console restarts.
 - One GPU job at a time, globally; other users see who is running what.
+- Pose and training parameters are stored **per scene** on the server (`data/<scene>/params.json`), so every user and browser sees the same settings.
 - Pose parameters: matching method, camera type, intrinsic refinement, crop, downscale levels.
 - Training presets (fast / standard / HD / high quality / ultra) with per-field overrides.
 - Per-scene thumbnails, photo deletion, scene deletion (removes all files).
@@ -165,6 +166,7 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 - 同名 + sha256 判重；同名不同内容弹窗选择覆盖 / 另存 / 跳过。
 - 后台任务（`docker exec -d` + `.exit` 哨兵），管理台重启不丢任务。
 - 同一时间全局只跑一个 GPU 任务，其他人能看到谁在跑什么。
+- 位姿与训练参数**跟随场景保存**（服务端 `data/<场景>/params.json`），换浏览器、换人打开都是同一份。
 - 位姿参数：匹配方式、相机类型、内参优化、边缘裁剪、降采样层数。
 - 训练一键预设（极速 / 标准 / 高清 / 高质量 / 超清），每项都可再改。
 - 场景封面缩略图、照片删除、场景删除（清理全部文件）。

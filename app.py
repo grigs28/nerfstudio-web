@@ -370,6 +370,81 @@ def list_images(name: str):
     return out
 
 
+def scene_params_path(name: str) -> Path:
+    return scene_dir(name) / "params.json"
+
+
+def read_scene_params(name: str) -> dict:
+    """场景级参数（训练 + 生成位姿），不存在返回空对象"""
+    p = scene_params_path(name)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def validate_scene_params(payload) -> dict:
+    """只接受白名单字段，全部按类型/范围严格校验，非法直接 400"""
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "参数必须是对象")
+    out = {}
+    t = payload.get("train")
+    if t is not None:
+        if not isinstance(t, dict):
+            raise HTTPException(400, "train 必须是对象")
+        quality = str(t.get("quality") or "hd").lower()
+        if quality not in ("std", "hd", "full"):
+            raise HTTPException(400, "quality 只能是 std / hd / full")
+        try:
+            steps = int(t.get("steps") or 30000)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "steps 必须是整数")
+        if not (500 <= steps <= 200000):
+            raise HTTPException(400, "steps 需在 500~200000 之间")
+        model = str(t.get("model") or "splatfacto").lower()
+        if model not in ("splatfacto", "splatfacto-big"):
+            raise HTTPException(400, "model 只能是 splatfacto / splatfacto-big")
+        out["train"] = {
+            "quality": quality, "steps": steps, "model": model,
+            "cull": bool(t.get("cull", True)),
+            "scale_reg": bool(t.get("scale_reg", True)),
+        }
+    pr = payload.get("process")
+    if pr is not None:
+        if not isinstance(pr, dict):
+            raise HTTPException(400, "process 必须是对象")
+        match = str(pr.get("match") or "auto").lower()
+        if match not in ("auto", "vocab_tree", "exhaustive", "sequential"):
+            raise HTTPException(400, "match 只能是 auto / vocab_tree / exhaustive / sequential")
+        camera = str(pr.get("camera") or "perspective").lower()
+        if camera not in ("perspective", "fisheye", "equirectangular", "pinhole", "simple_pinhole"):
+            raise HTTPException(400, "camera 类型不支持")
+        crop = pr.get("crop") or [0, 0, 0, 0]
+        if not isinstance(crop, list) or len(crop) != 4:
+            raise HTTPException(400, "crop 必须是 4 个数字")
+        try:
+            crop = [float(x) for x in crop]
+        except (TypeError, ValueError):
+            raise HTTPException(400, "crop 必须是 4 个数字")
+        if any(v < 0 or v > 0.4 for v in crop):
+            raise HTTPException(400, "crop 每项需在 0~0.4 之间")
+        try:
+            downscales = int(pr.get("downscales", 3))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "downscales 必须是整数")
+        if not (0 <= downscales <= 6):
+            raise HTTPException(400, "downscales 需在 0~6 之间")
+        out["process"] = {
+            "match": match, "camera": camera,
+            "refine": bool(pr.get("refine", True)),
+            "crop": crop, "downscales": downscales,
+        }
+    return out
+
+
 def scene_info(name: str):
     d = scene_dir(name)
     imgs = list_images(name)
@@ -382,6 +457,7 @@ def scene_info(name: str):
         "name": scene_display(name),
         "images": n_img,
         "cover": cover,
+        "params": read_scene_params(name),
         "processed": (d / "transforms.json").exists(),
         "has_checkpoint": cfg is not None,
         "config": to_container(cfg) if cfg else None,
@@ -755,6 +831,37 @@ def resolve_conflicts(name: str, payload: dict):
     shutil.rmtree(stash, ignore_errors=True)
     save_hashes(name, hashes)
     return res
+
+
+@app.get("/api/scenes/{name}/params")
+def get_scene_params(name: str):
+    if not NAME_RE.match(name):
+        raise HTTPException(400, "非法名字")
+    if not scene_dir(name).exists():
+        raise HTTPException(404, "没有这个场景")
+    return {"params": read_scene_params(name)}
+
+
+@app.put("/api/scenes/{name}/params")
+def put_scene_params(name: str, payload: dict):
+    """场景级参数：随场景保存，多人/多浏览器看到的是同一份"""
+    if not NAME_RE.match(name):
+        raise HTTPException(400, "非法名字")
+    if not scene_dir(name).exists():
+        raise HTTPException(404, "没有这个场景")
+    data = validate_scene_params(payload)
+    # 只合并本次提交的部分（例如只改位姿参数时不动训练参数）
+    merged = {**read_scene_params(name), **data}
+    p = scene_params_path(name)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, json.dumps(merged, ensure_ascii=False, indent=2).encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, p)
+    return {"ok": True, "params": merged}
 
 
 @app.get("/api/scenes/{name}/images")
