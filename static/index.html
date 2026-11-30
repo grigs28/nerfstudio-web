@@ -33,6 +33,7 @@ button:hover:not(:disabled){border-color:var(--acc);background:#24211b}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 button.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
 button.primary:hover:not(:disabled){background:#f2b355;border-color:#f2b355}
+button.preset-on{background:#2a2418;border-color:var(--acc);color:#f5d9ac}
 button.danger{color:var(--err)}
 button:disabled{opacity:.45;cursor:not-allowed}
 .scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px}
@@ -405,14 +406,35 @@ function openParams(scene) {
     const regLab = mk(p.scale_reg !== false, '尺度正则化，抑制尖刺');
     const adv = el('div'); adv.append(cullLab, el('br'), regLab);
     const presetRow = el('div', {class: 'row'});
+    const presetBtns = [];
+    const refreshPreset = () => {
+      // 高亮与当前表单值完全一致的那个预设
+      const cur = {
+        quality: qSel.value, model: mSel.value,
+        steps: parseInt(stepsIn.value || '0', 10),
+        cull: cullLab._cb.checked, scale_reg: regLab._cb.checked,
+      };
+      PRESETS.forEach(([, cfg], i) => {
+        const match = cfg.quality === cur.quality && cfg.model === cur.model
+          && cfg.steps === cur.steps && !!cfg.cull === cur.cull && !!cfg.scale_reg === cur.scale_reg;
+        presetBtns[i].classList.toggle('preset-on', match);
+      });
+    };
     PRESETS.forEach(([label, cfg]) => {
       const b = btn(label, 'bolt');
       b.onclick = () => {
         qSel.value = cfg.quality; mSel.value = cfg.model; stepsIn.value = cfg.steps;
         cullLab._cb.checked = cfg.cull; regLab._cb.checked = cfg.scale_reg;
+        refreshPreset();
       };
+      presetBtns.push(b);
       presetRow.append(b);
     });
+    [qSel, mSel, stepsIn, cullLab._cb, regLab._cb].forEach(x => {
+      x.addEventListener('change', refreshPreset);
+      x.addEventListener('input', refreshPreset);
+    });
+    refreshPreset();
     const save = btn('保存训练参数', 'check', 'primary');
     save.onclick = async () => {
       const train = {
