@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.13"
+APP_VERSION = "1.1.14"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1800,7 +1800,7 @@ def _watch_detached(job, exit_path: Path):
             break
     missing_since = None
     while not job.get("stopped") and not exit_path.exists():
-        st = _proc_state(job.get("action"))
+        st = _proc_state(job)
         if st is False:
             missing_since = missing_since or time.time()
             if time.time() - missing_since > 15:
@@ -1871,16 +1871,26 @@ def _cleanup_previous_outputs(name: str) -> None:
             pass
 
 
-def _proc_state(action: str):
-    """True=有活进程；False=确认没有；None=无法判断（容器没起来/超时）——判断不了按「还活着」处理"""
-    pat = PATTERNS.get(action)
+def _proc_state(job):
+    """True=这个任务还有活进程；False=确认没有；None=无法判断（容器没起来/超时）
+
+    按 job 的 jid 过滤命令行：命令行里带 <jid>-<action>.log，避免不同场景的任务互相干扰。
+    """
+    if isinstance(job, dict):
+        action, jid = job.get("action"), job.get("id")
+    else:
+        action, jid = job, None
+    pat = PATTERNS.get(action) if action else None
     if not pat:
         return False
     if not container_running():
         return None
     try:
         # 注意：pgrep 也会匹配到僵尸进程（Z），必须过滤掉，否则会把结束的任务当成在跑
-        cmd = f"ps -eo stat=,args= | grep -E '{pat}' | grep -v '^Z' | grep -q ."
+        if jid:
+            cmd = f"ps -eo stat=,args= | grep -F '{jid}-{action}' | grep -v '^Z' | grep -q ."
+        else:
+            cmd = f"ps -eo stat=,args= | grep -E '{pat}' | grep -v '^Z' | grep -q ."
         r = subprocess.run(["docker", "exec", CONTAINER, "sh", "-c", cmd],
                            capture_output=True, text=True, timeout=10)
         if r.returncode == 0:
@@ -1912,7 +1922,7 @@ def _recover_jobs():
                 continue
             if time.time() - mt > 12 * 3600:
                 continue
-            state = _proc_state(action)
+            state = _proc_state({"action": action, "id": jid})
             if state is False:
                 continue            # 确认进程没了，不恢复（避免把历史日志当成在跑的任务）
             if state is None and time.time() - mt > 30 * 60:
