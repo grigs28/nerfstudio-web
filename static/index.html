@@ -849,6 +849,14 @@ async function del(name) {
   catch (e) { toast('删除失败：' + e.message); }
 }
 
+function sceneState(s) {
+  if (!s.processed) return '未生成位姿';
+  const ratio = s.pose && s.images ? s.pose.frames / s.images : 1;
+  if (ratio < 0.5) return `位姿质量差（${s.pose.frames}/${s.images}）`;
+  if (s.has_checkpoint) return '已训练';
+  return '位姿已就绪';
+}
+
 function sceneCard(s) {
   const c = el('div', {class: 'card scene'});
   const state = !s.processed ? '未生成位姿' : (s.has_checkpoint ? '已训练' : '位姿已就绪');
@@ -954,6 +962,9 @@ function actionsRow(s) {
       model: p.model || 'splatfacto', cull: p.cull !== false, scale_reg: p.scale_reg !== false,
     });
   }, disabled: !s.processed});
+  if (s.pose && s.images && s.pose.frames / s.images < 0.5) {
+    bTrain.title = `位姿只匹配 ${s.pose.frames}/${s.images} 张，训练效果会很差，建议重新生成位姿`;
+  }
   const bParams = btn('参数', 'gear');
   bParams.title = '训练参数与说明';
   bParams.style.marginLeft = 'auto';
@@ -998,7 +1009,7 @@ function actionsRow(s) {
 
 async function renderDetail(s) {
   $('#dName').textContent = s.name;
-  const state = !s.processed ? '未生成位姿' : (s.has_checkpoint ? '已训练' : '位姿已就绪');
+  const state = sceneState(s);
   const poseTxt = s.pose
     ? ` · 位姿 ${s.pose.frames}/${s.images} 张（${Math.round(s.pose.frames * 100 / (s.images || 1))}%）`
       + (s.pose.points ? ` · 点云 ${s.pose.points.toLocaleString()} 点` : '')
