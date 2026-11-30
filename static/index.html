@@ -472,6 +472,9 @@ function openParams(scene) {
     const dsIn = el('input', {type: 'number', min: '0', max: '6'});
     dsIn.value = p.downscales == null ? 3 : p.downscales;
     dsIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+    const blurIn = el('input', {type: 'number', min: '0', max: '1000', step: '10'});
+    blurIn.value = p.blur == null ? 100 : p.blur;
+    blurIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
     const save = btn('保存位姿参数', 'check', 'primary');
     save.onclick = async () => {
       const raw = [...cropRow.querySelectorAll('input')].map(x => parseInt(x.value || '0', 10));
@@ -481,6 +484,7 @@ function openParams(scene) {
       const proc = {
         match: match.value, camera: cam.value, refine: refineLab._cb.checked,
         crop: raw.map(v => v / 100), downscales: Math.max(0, Math.min(6, parseInt(dsIn.value || '3', 10))),
+        blur: Math.max(0, Math.min(1000, parseInt(blurIn.value || '100', 10))),
       };
       try {
         await saveSceneParams(scene, {process: proc});
@@ -498,6 +502,7 @@ function openParams(scene) {
       field('内参优化', refineLab, '开：平差时一并优化焦距/畸变，通常更准；关可加快速度'),
       field('边缘裁剪（%）', cropRow, '裁掉画面四边，常用于去掉手机广角的畸变边和入镜的手/脚'),
       field('降采样层数', dsIn, '默认 3（生成 1/2、1/4、1/8 副本）；0 表示不生成'),
+      field('模糊剔除阈值', blurIn, '视频抽帧时，拉普拉斯方差低于此值判为模糊并丢弃；默认 100，夜景/低对比可降到 50 保留更多帧，调高则更严格'),
       foot);
   };
 

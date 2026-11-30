@@ -39,9 +39,13 @@ VIEWER_PORT = 7007
 NAME_RE = re.compile(r"^[\w一-龥-]{1,40}$")
 IMG_EXT = {".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG"}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".m4v"}
-MAX_VIDEO = 2 * 1024 * 1024 * 1024      # 单视频上限 2GB
 ALLOWED_FORMATS = ("mov", "mp4", "matroska", "avi")   # ffprobe format_name 前缀白名单
 MAX_FILE = 64 * 1024 * 1024       # 单张照片上限 64MB；总量不限制（磁盘够就行）
+# ---- 视频抽帧：按时间间隔自适应，视频文件不限制大小（磁盘够就行） ----
+FRAME_INTERVAL = 0.35             # 理想采样间隔（秒/帧）
+FRAME_MIN = 60                    # 至少抽这么多帧
+FRAME_MAX = 400                   # 最多抽这么多帧
+FPS_MAX = 30                      # 采样帧率上限
 
 DATA.mkdir(parents=True, exist_ok=True)
 OUT.mkdir(parents=True, exist_ok=True)
@@ -92,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -625,10 +629,16 @@ def validate_scene_params(payload) -> dict:
             raise HTTPException(400, "downscales 必须是整数")
         if not (0 <= downscales <= 6):
             raise HTTPException(400, "downscales 需在 0~6 之间")
+        try:
+            blur = float(pr.get("blur", 100))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "blur 必须是数字")
+        if not (0 <= blur <= 1000):
+            raise HTTPException(400, "blur 需在 0~1000 之间")
         out["process"] = {
             "match": match, "camera": camera,
             "refine": bool(pr.get("refine", True)),
-            "crop": crop, "downscales": downscales,
+            "crop": crop, "downscales": downscales, "blur": blur,
         }
     return out
 
@@ -1246,20 +1256,31 @@ def _ingest_set(token: str, **kw) -> None:
         p["ts"] = now
 
 
-def _ingest_video(sid: str, src: Path, frames_target: int, blur_thresh: float, token: str = ""):
-    """抽帧到独立临时目录，过滤后按唯一名移入 upload/，最后删除临时目录"""
+def _ingest_video(sid: str, src: Path, blur_thresh: float, token: str = ""):
+    """抽帧到独立临时目录，过滤后按唯一名移入 upload/，最后删除临时目录。
+
+    帧数按时间间隔自适应：理想每 FRAME_INTERVAL 秒一帧，夹在 FRAME_MIN~FRAME_MAX，
+    采样帧率不超过 FPS_MAX。短视频不再被拒绝。
+    """
     up = scene_dir(sid) / "upload"
     up.mkdir(parents=True, exist_ok=True)
-    _ingest_set(token, stage="读取视频信息", name=src.name, pct=1, done=0, total=frames_target)
+    _ingest_set(token, stage="读取视频信息", name=src.name, pct=1, done=0, total=0)
     try:
         _, dur = _ffprobe_info(to_container(src))
     except ValueError as e:
         _ingest_set(token, stage="失败", name=src.name, pct=0, error=str(e))
         return {"name": src.name, "error": str(e)}
+    if dur <= 0.1:
+        _ingest_set(token, stage="失败", name=src.name, pct=0, error="视频时长无效")
+        return {"name": src.name, "error": "视频时长无效"}
+    frames_target = int(round(max(FRAME_MIN, min(FRAME_MAX, dur / FRAME_INTERVAL))))
     fps = frames_target / dur
-    if not (0.01 <= fps <= 30):
-        _ingest_set(token, stage="失败", name=src.name, pct=0, error="视频时长与帧数不匹配")
-        return {"name": src.name, "error": "视频时长与帧数不匹配"}
+    if fps > FPS_MAX:                 # 短视频：帧率封顶，实际帧数相应减少
+        fps = FPS_MAX
+        frames_target = max(1, int(round(fps * dur)))
+    if fps < 0.01:
+        _ingest_set(token, stage="失败", name=src.name, pct=0, error="视频太长，无法抽帧")
+        return {"name": src.name, "error": "视频太长，无法抽帧"}
     tmp = up / (".ingest-" + uuid.uuid4().hex[:8])
     tmp.mkdir()
     try:
@@ -1354,6 +1375,12 @@ def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Fo
     conflicts = []
     skipped = []
     videos = []
+    # 模糊阈值跟随场景参数（生成位姿 → 模糊剔除阈值），默认 100
+    try:
+        blur_thresh = float((read_scene_params(name).get("process") or {}).get("blur", 100))
+    except (TypeError, ValueError):
+        blur_thresh = 100.0
+    blur_thresh = max(0.0, min(1000.0, blur_thresh))
     for f in files:
         fn = safe_filename(f.filename or "")
         ext = Path(fn).suffix.lower()
@@ -1362,24 +1389,16 @@ def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Fo
             vdir.mkdir(parents=True, exist_ok=True)
             dstv = vdir / fn
             size = 0
-            too_big = False
             with open(dstv, "wb") as out:
                 while True:
                     chunk = f.file.read(4 * 1024 * 1024)
                     if not chunk:
                         break
                     size += len(chunk)
-                    if size > MAX_VIDEO:
-                        too_big = True
-                        break
                     out.write(chunk)
-            if too_big:
-                dstv.unlink(missing_ok=True)
-                videos.append({"name": fn, "error": "视频超过 2GB"})
-                continue
             try: os.chown(dstv, 1000, 1000)
             except PermissionError: pass
-            res = _ingest_video(name, dstv, 300, 100.0, token=ingest_token)
+            res = _ingest_video(name, dstv, blur_thresh, token=ingest_token)
             videos.append(res)
             saved += int(res.get("kept") or 0)
             total += size

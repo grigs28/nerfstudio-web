@@ -41,7 +41,7 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
 
 ### Features
 
-- Photo and video upload (chunked, 2 GB video cap); frame extraction runs with a live progress bar and filters blurry frames.
+- Photo and video upload (chunked; **no video size cap** beyond free disk). Frames are sampled adaptively (~0.35 s apart, clamped to 60–400 frames, ≤30 fps) with a live progress bar and a per-scene blur threshold.
 - Duplicate detection by name + sha256; same name / different content asks before overwriting.
 - Background jobs via `docker exec -d` + `.exit` sentinel; survives console restarts.
 - One GPU job at a time, globally; other users see who is running what.
@@ -187,7 +187,7 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 
 ### 功能
 
-- 照片与视频上传（分块、单视频 2GB 上限）；视频抽帧有实时进度条，并过滤模糊帧。
+- 照片与视频上传（分块，**视频大小不限**，只受磁盘限制）。抽帧按时间间隔自适应（约每 0.35 秒一帧，60~400 帧，≤30fps），有实时进度条；模糊剔除阈值可按场景配置。
 - 同名 + sha256 判重；同名不同内容弹窗选择覆盖 / 另存 / 跳过。
 - 后台任务（`docker exec -d` + `.exit` 哨兵），管理台重启不丢任务。
 - 同一时间全局只跑一个 GPU 任务，其他人能看到谁在跑什么。
