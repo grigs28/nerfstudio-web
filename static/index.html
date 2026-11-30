@@ -205,7 +205,8 @@ a#viewer:hover{text-decoration:underline}
         </div>
         <div class="card">
           <div class="row" style="justify-content:space-between;margin-bottom:10px">
-            <b>照片</b><span class="hint" id="dCount"></span>
+            <div class="row"><b>照片</b><span class="hint" id="dCount"></span></div>
+            <button id="delAllBtn" class="danger" onclick="delAllImages()">全部删除</button>
           </div>
           <div id="thumbs" class="thumbs"></div>
           <div id="dEmpty" class="hint" style="display:none">还没有照片，点上方「上传照片」。</div>
@@ -258,6 +259,13 @@ a#viewer:hover{text-decoration:underline}
   </div>
 </div>
 <div id="msg"></div>
+<div id="uplProg" style="position:fixed;right:16px;bottom:16px;width:320px;background:#161619;border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:none;z-index:65;box-shadow:0 8px 24px rgba(0,0,0,.4)">
+  <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--dim)">
+    <span id="uplTitle">视频抽帧</span><span id="uplPct">0%</span>
+  </div>
+  <div class="bar" style="margin-top:7px"><i id="uplBar" style="width:0%"></i></div>
+  <div class="hint" id="uplStage" style="margin-top:6px">上传文件…（大文件需要一会）</div>
+</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -304,7 +312,8 @@ function decorateStatic() {
     if (b && !b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', svgIcon(ic, size));
   };
   add('#restartBtn', 'refresh'); add('#stopBtn', 'stop'); add('#createBtn', 'plus');
-  add('#backBtn', 'back'); add('#tabJob', 'log', 14); add('#tabDocker', 'log', 14);
+  add('#backBtn', 'back'); add('#delAllBtn', 'trash', 14);
+  add('#tabJob', 'log', 14); add('#tabDocker', 'log', 14);
   add('#logout', 'logout', 14); add('#viewer', 'eye', 14); add('#viewerLink', 'eye', 12);
 }
 
@@ -541,6 +550,32 @@ async function createScene() {
   } catch (e) { toast('创建失败：' + e.message); }
 }
 
+/* ---------- 上传 / 视频抽帧进度 ---------- */
+function showUploadProgress(title) {
+  $('#uplProg').style.display = 'block';
+  $('#uplTitle').textContent = title;
+  $('#uplBar').style.width = '0%';
+  $('#uplPct').textContent = '0%';
+  $('#uplStage').textContent = '上传文件…（大文件需要一会）';
+}
+function hideUploadProgress() { $('#uplProg').style.display = 'none'; }
+async function pollIngest(tok) {
+  try {
+    const r = await fetch('/api/ingest-progress/' + encodeURIComponent(tok));
+    if (!r.ok) return;
+    const p = await r.json();
+    if (typeof p.pct !== 'number') return;
+    if ($('#uplProg').style.display === 'none') return;
+    const pct = Math.max(0, Math.min(100, p.pct));
+    $('#uplBar').style.width = pct + '%';
+    $('#uplPct').textContent = Math.round(pct) + '%';
+    let s = p.name ? p.name + ' · ' + (p.stage || '') : (p.stage || '');
+    if (p.total) s += `  ${p.done || 0}/${p.total}`;
+    if (p.error) s += '（' + p.error + '）';
+    $('#uplStage').textContent = s;
+  } catch (e) { /* 轮询失败忽略 */ }
+}
+
 async function upload(name, input) {
   const files = Array.from(input.files || []);
   if (!files.length) return;
@@ -558,9 +593,17 @@ async function upload(name, input) {
 
   let saved = 0, skipped = [], existing = 0, renamed = 0, vidKept = 0, vidBlur = 0, vidN = 0;
   for (let i = 0; i < batches.length; i++) {
+    const hasVideo = batches[i].some(f => /\.(mp4|mov|mkv|avi|m4v)$/i.test(f.name));
+    const tok = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    let timer = null;
+    if (hasVideo) {
+      showUploadProgress(`第 ${i + 1}/${batches.length} 批 · ${batches[i].length} 个文件`);
+      timer = setInterval(() => pollIngest(tok), 700);
+    }
     toast(`上传中 ${i + 1}/${batches.length} 批（共 ${files.length} 张）…`, 120000);
     const fd = new FormData();
     fd.append('on_conflict', 'ask');
+    fd.append('ingest_token', tok);
     for (const f of batches[i]) fd.append('files', f);
     try {
       const r = await api(`/api/scenes/${encodeURIComponent(name)}/upload`, {method: 'POST', body: fd});
@@ -578,6 +621,10 @@ async function upload(name, input) {
         if (res.overwritten) renamed += 0;
       }
     } catch (e) { toast(`第 ${i + 1} 批失败：` + e.message, 8000); }
+    finally {
+      if (timer) clearInterval(timer);
+      if (hasVideo) hideUploadProgress();
+    }
   }
   let msg = `上传完成：新增 ${saved} 张`;
   if (vidN) msg += `（含 ${vidN} 个视频抽帧，模糊剔除 ${vidBlur} 帧）`;
@@ -775,6 +822,7 @@ async function renderDetail(s) {
     catch (e) { sceneImages = []; }
   }
   $('#dCount').textContent = `${sceneImages.length} 张`;
+  $('#delAllBtn').disabled = !sceneImages.length;
   const box = $('#thumbs'); box.innerHTML = '';
   $('#dEmpty').style.display = sceneImages.length ? 'none' : 'block';
   sceneImages.forEach((im, i) => {
@@ -819,6 +867,16 @@ async function resolveConflict(action) {
     toast('处理失败：' + e.message);
     c.resolve({overwritten: 0, renamed: 0, skipped: 0});
   }
+}
+
+async function delAllImages() {
+  if (!currentScene) return;
+  if (!confirm('删除这个场景的全部照片？缩略图和判重记录也会清空。位姿与训练结果不会删除，但需要重新上传照片并重新生成位姿。')) return;
+  try {
+    const r = await api('/api/scenes/' + encodeURIComponent(currentScene) + '/images', {method: 'DELETE'});
+    toast(r.processed ? `已删除 ${r.deleted} 张照片；位姿已过期，请重新生成位姿` : `已删除 ${r.deleted} 张照片`, 8000);
+    sceneImages = []; refresh();
+  } catch (e) { toast('删除失败：' + e.message); }
 }
 
 async function delImage(scene, fname) {

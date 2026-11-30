@@ -92,7 +92,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1136,6 +1136,27 @@ def scene_images(name: str):
     return {"count": len(items), "images": items}
 
 
+@app.delete("/api/scenes/{name}/images")
+def delete_all_images(name: str, request: Request):
+    """删除该场景全部用户照片（缩略图、哈希一并清理；位姿/训练结果不动）"""
+    ensure_admin(request)
+    if not NAME_RE.match(name):
+        raise HTTPException(400, "非法名字")
+    if not scene_dir(name).exists():
+        raise HTTPException(404, "没有这个场景")
+    deleted = 0
+    for p in list_images(name):
+        try:
+            p.unlink()
+            deleted += 1
+            (thumbs_dir(name) / (p.stem + ".jpg")).unlink(missing_ok=True)
+        except OSError:
+            pass
+    save_hashes(name, {})
+    return {"ok": True, "deleted": deleted, "images": len(list_images(name)),
+            "processed": (scene_dir(name) / "transforms.json").exists()}
+
+
 @app.delete("/api/scenes/{name}/images/{fname}")
 def delete_image(name: str, fname: str, request: Request):
     ensure_admin(request)
@@ -1207,16 +1228,37 @@ def _video_blur_var(path: Path) -> float:
         return 999.0
 
 
-def _ingest_video(sid: str, src: Path, frames_target: int, blur_thresh: float):
+# ---- 视频抽帧进度（前端轮询） ----
+_ingest_prog: dict = {}          # token -> {stage, name, done, total, pct, ts}
+_ingest_lock = threading.Lock()
+
+
+def _ingest_set(token: str, **kw) -> None:
+    if not token:
+        return
+    now = time.time()
+    with _ingest_lock:
+        # 顺手清掉 10 分钟前的旧条目
+        for k in [k for k, v in _ingest_prog.items() if now - v.get("ts", 0) > 600]:
+            _ingest_prog.pop(k, None)
+        p = _ingest_prog.setdefault(token, {})
+        p.update(kw)
+        p["ts"] = now
+
+
+def _ingest_video(sid: str, src: Path, frames_target: int, blur_thresh: float, token: str = ""):
     """抽帧到独立临时目录，过滤后按唯一名移入 upload/，最后删除临时目录"""
     up = scene_dir(sid) / "upload"
     up.mkdir(parents=True, exist_ok=True)
+    _ingest_set(token, stage="读取视频信息", name=src.name, pct=1, done=0, total=frames_target)
     try:
         _, dur = _ffprobe_info(to_container(src))
     except ValueError as e:
+        _ingest_set(token, stage="失败", name=src.name, pct=0, error=str(e))
         return {"name": src.name, "error": str(e)}
     fps = frames_target / dur
     if not (0.01 <= fps <= 30):
+        _ingest_set(token, stage="失败", name=src.name, pct=0, error="视频时长与帧数不匹配")
         return {"name": src.name, "error": "视频时长与帧数不匹配"}
     tmp = up / (".ingest-" + uuid.uuid4().hex[:8])
     tmp.mkdir()
@@ -1225,39 +1267,82 @@ def _ingest_video(sid: str, src: Path, frames_target: int, blur_thresh: float):
         cmd = ["docker", "exec", CONTAINER, "ffmpeg", "-nostdin", "-y",
                "-protocol_whitelist", "file", "-i", to_container(src),
                "-vf", f"fps={fps:.4f}", "-frames:v", str(frames_target),
-               "-q:v", "2", to_container(pattern)]
+               "-q:v", "2", "-progress", "pipe:1", "-nostats", to_container(pattern)]
+        _ingest_set(token, stage="抽取帧", name=src.name, pct=2, done=0, total=frames_target)
+        errfile = tmp / "ffmpeg.log"
+        started = time.time()
+        with open(errfile, "w") as ef:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=ef, text=True)
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        except subprocess.TimeoutExpired:
-            return {"name": src.name, "error": "抽帧超时"}
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    line = line.strip()
+                    if line.startswith("frame="):
+                        try:
+                            done = int(line.split("=", 1)[1])
+                        except ValueError:
+                            continue
+                        pct = 2 + 53 * min(1.0, done / max(1, frames_target))
+                        _ingest_set(token, stage="抽取帧", name=src.name, done=done,
+                                    total=frames_target, pct=round(pct, 1))
+                    if time.time() - started > 1800:
+                        proc.kill()
+                        break
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        rc = proc.wait()
         files = sorted(tmp.glob("f_*.jpg"))
-        if not files:
-            return {"name": src.name, "error": "未抽出帧", "ffmpeg": (r.stderr or "")[-200:]}
+        if rc != 0 or not files:
+            tail = ""
+            try:
+                tail = errfile.read_text("utf-8", "ignore")[-200:]
+            except Exception:  # noqa: BLE001
+                pass
+            _ingest_set(token, stage="失败", name=src.name, pct=0,
+                        error="抽帧超时" if time.time() - started > 1800 else "ffmpeg 抽帧失败")
+            return ({"name": src.name, "error": "抽帧超时"} if time.time() - started > 1800
+                    else {"name": src.name, "error": "未抽出帧", "ffmpeg": tail})
         kept = blurred = 0
         for idx, f in enumerate(files, 1):
             if _video_blur_var(f) < blur_thresh:
                 blurred += 1
-                continue
-            base = f"{src.stem}_{idx:05d}"
-            dst = up / f"{base}.jpg"
-            k = 1
-            while dst.exists():
-                dst = up / f"{base}_{k}.jpg"; k += 1
-            shutil.move(str(f), str(dst))
-            try: os.chmod(dst, 0o644); os.chown(dst, 1000, 1000)
-            except PermissionError: pass
-            make_thumb(sid, dst)
-            kept += 1
+            else:
+                base = f"{src.stem}_{idx:05d}"
+                dst = up / f"{base}.jpg"
+                k = 1
+                while dst.exists():
+                    dst = up / f"{base}_{k}.jpg"; k += 1
+                shutil.move(str(f), str(dst))
+                try: os.chmod(dst, 0o644); os.chown(dst, 1000, 1000)
+                except PermissionError: pass
+                make_thumb(sid, dst)
+                kept += 1
+            _ingest_set(token, stage="过滤模糊帧", name=src.name, done=idx, total=len(files),
+                        pct=round(56 + 42 * idx / max(1, len(files)), 1))
+        _ingest_set(token, stage="完成", name=src.name, done=len(files), total=len(files), pct=100)
         return {"name": src.name, "duration": round(dur, 1), "fps": round(fps, 2),
                 "frames": len(files), "kept": kept, "blurred": blurred}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@app.get("/api/ingest-progress/{token}")
+def ingest_progress(token: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", token or ""):
+        raise HTTPException(400, "非法 token")
+    with _ingest_lock:
+        p = _ingest_prog.get(token)
+        return dict(p) if p else {"stage": "等待中", "pct": 0}
+
+
 @app.post("/api/scenes/{name}/upload")
-def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Form("rename")):
+def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Form("rename"),
+           ingest_token: str = Form("")):
     if not NAME_RE.match(name):
         raise HTTPException(400, "非法名字")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ingest_token or ""):
+        ingest_token = ""
     d = scene_dir(name) / "upload"
     d.mkdir(parents=True, exist_ok=True)
     hashes = load_hashes(name)
@@ -1294,7 +1379,7 @@ def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Fo
                 continue
             try: os.chown(dstv, 1000, 1000)
             except PermissionError: pass
-            res = _ingest_video(name, dstv, 300, 100.0)
+            res = _ingest_video(name, dstv, 300, 100.0, token=ingest_token)
             videos.append(res)
             saved += int(res.get("kept") or 0)
             total += size
