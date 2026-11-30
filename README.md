@@ -24,7 +24,9 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
 /opt/nerfstudio-web/
   app.py               # backend (this repo: app.py)
   static/index.html    # frontend (single page)
-  sso.env              # SSO secrets, chmod 600, never committed
+  sso.env              # SSO/login secrets, chmod 600, never committed
+  auth.json            # local account (PBKDF2 hash), mode 600, never committed
+  .session_secret      # auto-generated cookie signing key, mode 600
   logs/                # legacy job logs (current jobs log under outputs/)
 /opt/nerfstudio/
   data/<scene>/upload/    # original uploads
@@ -65,7 +67,8 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
    ```bash
    mkdir -p /opt/nerfstudio-web/static
    cp app.py static/index.html ...
-   # sso.env: copy sso.env.example, fill YZ_APP_SECRET and SESSION_SECRET
+   # sso.env: copy sso.env.example; AUTH_MODE=local (default) or sso
+   # first run creates admin/admin in auth.json — change it on first login
    systemctl enable --now nerfstudio-web
    ```
 4. **Firewall**: `firewall-cmd --permanent --add-port=7010/tcp --add-port=7007/tcp && firewall-cmd --reload`
@@ -90,10 +93,21 @@ and tags `v<version>`.
 ./deploy.sh --no-push    # deploy only, no git side effects
 ```
 
+### Authentication
+
+Two login modes, chosen with `AUTH_MODE` in `sso.env`:
+
+| Mode | Behaviour |
+|---|---|
+| `local` (default) | Login page with username / password. Initial account **admin / admin**; the first login forces a password change (8+ characters). Credentials live in `/opt/nerfstudio-web/auth.json` (PBKDF2-SHA256, mode 600, never committed). |
+| `sso` | Unauthenticated visitors are redirected to yz-login (app ID 126). The local login page stays available at `/login`. |
+
+When `YZ_APP_SECRET` is set, the login page shows a **mode switch** (账号密码 / 统一登录), so both ways are usable; otherwise only the local form is shown. Failed logins are rate-limited to 5 per 5 minutes per IP. `SESSION_SECRET` is generated automatically (`/opt/nerfstudio-web/.session_secret`) if not provided.
+
 ### SSO
 
 yz-login app **ID 126**, callback matched by origin (`http://<host>:7010`).
-Unauthenticated requests 302 to `http://<yz-login>/login?from=id:126`; `/?ticket=` and `/callback` exchange the ticket.
+`/?ticket=` and `/callback` exchange the ticket; `/sso-login` starts the flow.
 The auth middleware must let ticket-bearing requests through, or you get a redirect loop.
 
 ### Troubleshooting
@@ -117,6 +131,7 @@ iframed (mixed content) and opens in a new window instead.
 ### Security
 
 - Only `/` (with `?ticket=`) and `/callback` may redeem a ticket; every other path (`/api/*`, `/media/*`, `/outputs/*`, `/supersplat/*`, `/viewer`) requires a session.
+- **Local login**: passwords are salted and hashed with PBKDF2-SHA256 (200k iterations); 5 failed attempts per IP / 5 minutes; the first login must change the password (everything except `/change-password` is blocked until then); `auth.json` is mode 600 and git-ignored.
 - Upload file names are sanitized; the UI renders with `textContent` / DOM APIs, never string-built `innerHTML`.
 - Security headers: CSP, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`.
 - Set `REQUIRE_ADMIN=1` in `sso.env` to restrict destructive actions (delete scene/photo, restart container, container logs) to `is_admin=1` users.
@@ -155,7 +170,9 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 /opt/nerfstudio-web/
   app.py               # 后端（本仓库 app.py）
   static/index.html    # 前端（单页）
-  sso.env              # 统一登录密钥，600 权限，不入库
+  sso.env              # 登录配置与密钥，600 权限，不入库
+  auth.json            # 本地账号（PBKDF2 哈希），600 权限，不入库
+  .session_secret      # 自动生成的会话签名密钥，600 权限
   logs/                # 旧版任务日志（现在任务日志在 outputs/<场景>/logs/）
 /opt/nerfstudio/
   data/<场景>/upload/  # 用户上传的原图
@@ -198,7 +215,8 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
    mkdir -p /opt/nerfstudio-web/static
    cp app.py /opt/nerfstudio-web/
    cp static/index.html /opt/nerfstudio-web/static/
-   # sso.env：参考 sso.env.example，填 YZ_APP_SECRET 与 SESSION_SECRET
+   # sso.env：参考 sso.env.example；AUTH_MODE=local（默认）或 sso
+   # 首次启动自动创建 admin/admin，首次登录必须改密
    systemctl enable --now nerfstudio-web
    ```
 4. **防火墙**：`firewall-cmd --permanent --add-port=7010/tcp --add-port=7007/tcp && firewall-cmd --reload`
@@ -222,11 +240,22 @@ SSHPASS='<70 的 root 密码>' ./deploy.sh   # 密码方式
 ./deploy.sh --no-push    # 只部署，不动 git
 ```
 
+### 登录方式
+
+`sso.env` 里的 `AUTH_MODE` 决定登录方式：
+
+| 模式 | 行为 |
+|---|---|
+| `local`（默认） | 账号密码登录页。初始账号 **admin / admin**，首次登录**强制修改密码**（至少 8 位）。密码以 PBKDF2-SHA256 存在 `/opt/nerfstudio-web/auth.json`（600 权限，不入库）。 |
+| `sso` | 未登录直接跳 yz-login（应用 126）；本地账号登录页仍保留在 `/login`。 |
+
+配置了 `YZ_APP_SECRET` 时，登录页会显示**选择框**（账号密码 / 统一登录），两种方式都能用；没配置就只显示账号密码。登录失败限速为每 IP 5 次 / 5 分钟；`SESSION_SECRET` 没配时自动生成到 `/opt/nerfstudio-web/.session_secret`。
+
 ### SSO 配置
 
 在 yz-login 后台注册的应用 **ID=126**，回调按 origin 匹配（`http://<主机>:7010`）。
-未登录 302 → `http://<yz-login>/login?from=id:126`；`/?ticket=` 与 `/callback` 兑换会话；
-`/logout` 清理会话。**关键**：鉴权中间件必须放行带 `ticket` 的请求，否则会无限跳转。
+`/?ticket=` 与 `/callback` 兑换会话，`/sso-login` 发起登录；`/logout` 清理会话。
+**关键**：鉴权中间件必须放行带 `ticket` 的请求，否则会无限跳转。
 
 ### 已踩过的坑
 
@@ -254,6 +283,7 @@ SSHPASS='<70 的 root 密码>' ./deploy.sh   # 密码方式
 ### 安全说明
 
 - **鉴权边界**：只有 `/`（带 `?ticket=`）和 `/callback` 会把 ticket 交给视图兑换；其余所有路径（`/api/*`、`/media/*`、`/outputs/*`、`/supersplat/*`、`/viewer`）都要求会话。**不要**改成「有 ticket 就放行整站」。
+- **本地登录**：密码 PBKDF2-SHA256（20 万次迭代）加盐存储；每 IP 5 次失败 / 5 分钟限速；首次登录必须改密（改密前除 `/change-password` 外全部拦截）；`auth.json` 600 权限且被 `.gitignore` 排除。
 - **上传文件名清洗**：只保留中文/字母/数字/空格/`._-()`，其余字符替换为 `_`；前端渲染一律用 `textContent`/DOM API，不拼 `innerHTML`。
 - **安全响应头**：`Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`。
 - **管理员限制（可选）**：`sso.env` 里设 `REQUIRE_ADMIN=1` 后，删除场景/照片、重启容器、看容器日志只允许 `is_admin=1` 的用户；默认 `0` = 所有登录用户都能操作。

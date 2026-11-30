@@ -6,9 +6,11 @@
 所有任务串行执行（同一时刻只跑一个 GPU 任务）。
 """
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -45,12 +47,39 @@ DATA.mkdir(parents=True, exist_ok=True)
 OUT.mkdir(parents=True, exist_ok=True)
 LOGS.mkdir(parents=True, exist_ok=True)
 
-# ---- yz-login 统一登录 ----
+# ---- 登录方式 ----
+# AUTH_MODE=local（默认，账号密码） / sso（yz-login 统一登录）
+AUTH_MODE = os.environ.get("AUTH_MODE", "local").strip().lower()
+if AUTH_MODE not in ("local", "sso"):
+    AUTH_MODE = "local"
+
+# ---- yz-login 统一登录（作为可选入口，AUTH_MODE=sso 时默认使用） ----
 YZ_LOGIN = os.environ.get("YZ_LOGIN_URL", "http://192.168.0.8").rstrip("/")
 YZ_APP_ID = os.environ.get("YZ_APP_ID", "126")
 YZ_APP_SECRET = os.environ.get("YZ_APP_SECRET", "").strip()
-SESSION_SECRET = os.environ.get("SESSION_SECRET", "")
-SSO_ON = bool(YZ_APP_SECRET and SESSION_SECRET)
+SESSION_SECRET = os.environ.get("SESSION_SECRET", "").strip()
+
+# 没配 SESSION_SECRET 时自动生成并保存（固定假密钥会导致会话 Cookie 可被伪造）
+if len(SESSION_SECRET) < 32:
+    _secret_file = WEB / ".session_secret"
+    _old = ""
+    try:
+        _old = _secret_file.read_text("utf-8").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    if len(_old) >= 32:
+        SESSION_SECRET = _old
+    else:
+        SESSION_SECRET = secrets.token_hex(32)
+        try:
+            _secret_file.parent.mkdir(parents=True, exist_ok=True)
+            _secret_file.write_text(SESSION_SECRET, "utf-8")
+            os.chmod(_secret_file, 0o600)
+        except Exception:  # noqa: BLE001
+            pass
+
+SSO_ON = bool(YZ_APP_SECRET)          # 是否配置了统一登录凭据
+SSO_ENABLED = AUTH_MODE == "sso" and SSO_ON   # 未登录时是否直接跳 yz-login
 TLS_ON = os.environ.get("TLS", "0") == "1"
 TLS_CERT = os.environ.get("TLS_CERT", "/etc/nerfstudio-web/tls/ca.crt")   # 对外下载的是 CA 证书
 REQUIRE_ADMIN = os.environ.get("REQUIRE_ADMIN", "0") == "1"   # 1 = 只有 is_admin 能删除/重启/看容器日志
@@ -63,7 +92,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -75,6 +104,159 @@ if SUPERSPLAT_DIR.is_dir() and (SUPERSPLAT_DIR / "index.html").exists():
     app.mount("/supersplat", StaticFiles(directory=str(SUPERSPLAT_DIR), html=True), name="supersplat")
 if SUPERSPLAT2_DIR.is_dir() and (SUPERSPLAT2_DIR / "index.html").exists():
     app.mount("/supersplat2", StaticFiles(directory=str(SUPERSPLAT2_DIR), html=True), name="supersplat2")
+
+
+# ---- 本地账号（默认登录方式）：admin / admin，首次登录强制改密 ----
+AUTH_FILE = WEB / "auth.json"
+PWD_ITER = 200_000
+_login_fails: dict = {}          # ip -> [失败时间, ...]
+_login_lock = threading.Lock()
+
+
+def _hash_password(password: str, salt: bytes) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PWD_ITER).hex()
+
+
+def _write_auth(data: dict) -> None:
+    tmp = AUTH_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, AUTH_FILE)
+    os.chmod(AUTH_FILE, 0o600)
+
+
+def read_auth() -> dict:
+    try:
+        d = json.loads(AUTH_FILE.read_text("utf-8"))
+        if isinstance(d, dict) and d.get("salt") and d.get("hash"):
+            return d
+    except Exception:  # noqa: BLE001
+        pass
+    salt = secrets.token_bytes(16)
+    d = {"username": "admin", "salt": salt.hex(), "hash": _hash_password("admin", salt),
+         "must_change": True, "updated": int(time.time())}
+    try:
+        _write_auth(d)
+    except Exception:  # noqa: BLE001
+        pass
+    return d
+
+
+def check_password(username: str, password: str) -> bool:
+    d = read_auth()
+    if not hmac.compare_digest(username, str(d.get("username", ""))):
+        return False
+    try:
+        salt = bytes.fromhex(d["salt"])
+    except Exception:  # noqa: BLE001
+        return False
+    return hmac.compare_digest(_hash_password(password, salt), d["hash"])
+
+
+def login_allowed(ip: str) -> bool:
+    """同一 IP 5 分钟内最多 5 次失败"""
+    now = time.time()
+    with _login_lock:
+        arr = [t for t in _login_fails.get(ip, []) if now - t < 300]
+        _login_fails[ip] = arr
+        return len(arr) < 5
+
+
+def login_failed(ip: str) -> None:
+    with _login_lock:
+        _login_fails.setdefault(ip, []).append(time.time())
+
+
+_AUTH_CSS = """
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0c0e;color:#e9e7e2;
+ font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+ background-image:radial-gradient(800px 400px at 70% -10%,rgba(232,163,61,.12),transparent 60%),
+                  radial-gradient(600px 320px at 10% 110%,rgba(76,201,192,.05),transparent 60%)}
+.wrap{width:min(380px,92vw);background:#161619;border:1px solid #2a2a2f;border-radius:14px;padding:26px 24px}
+.logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#e8a33d,#4cc9c0);margin-bottom:14px;box-shadow:0 0 16px rgba(232,163,61,.35)}
+h1{font-size:17px;margin:0 0 2px}
+.sub{font:11px ui-monospace,Menlo,monospace;color:#9a968e;letter-spacing:1.3px;text-transform:uppercase;margin-bottom:18px}
+.tabs{display:flex;gap:8px;margin-bottom:16px}
+.tab{flex:1;background:#1e1e22;border:1px solid #2a2a2f;color:#9a968e;border-radius:8px;padding:7px;font:inherit;cursor:pointer}
+.tab.on{background:#2a2418;border-color:#e8a33d;color:#f5d9ac}
+label{display:block;margin-bottom:12px;font-size:12.5px;color:#9a968e}
+input{display:block;width:100%;margin-top:5px;background:#101012;border:1px solid #2a2a2f;color:#e9e7e2;border-radius:8px;padding:9px 11px;font:inherit}
+input:focus{outline:2px solid #e8a33d;outline-offset:1px}
+button.primary,a.primary{display:flex;align-items:center;justify-content:center;width:100%;background:#e8a33d;border:1px solid #e8a33d;color:#1b1409;font-weight:600;border-radius:8px;padding:10px;font:inherit;cursor:pointer;text-decoration:none}
+button.primary:hover,a.primary:hover{background:#f2b355}
+.err{color:#e06060;font-size:12.5px;margin-top:10px;min-height:18px}
+.hint{color:#9a968e;font-size:12.5px;line-height:1.7}
+"""
+
+
+def _auth_doc(title: str, body: str) -> HTMLResponse:
+    return HTMLResponse(
+        '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{title} · Nerfstudio 管理台</title><style>" + _AUTH_CSS +
+        "</style></head><body>" + body + "</body></html>")
+
+
+def login_html(err: str = "") -> HTMLResponse:
+    msgs = {"1": "用户名或密码不正确", "locked": "尝试次数过多，请 5 分钟后再试"}
+    tabs = sso_pane = ""
+    if SSO_ON:
+        tabs = ('<div class="tabs">'
+                '<button class="tab on" data-tab="local" type="button">账号密码</button>'
+                '<button class="tab" data-tab="sso" type="button">统一登录</button></div>')
+        sso_pane = ('<section id="pane-sso" hidden>'
+                    '<p class="hint">使用单位统一登录（yz-login），账号与权限由统一登录管理。</p>'
+                    '<a class="primary" href="/sso-login">前往统一登录</a></section>')
+    body = f"""
+<div class="wrap">
+  <div class="logo"></div>
+  <h1>Nerfstudio 管理台</h1>
+  <div class="sub">3D Reconstruction</div>
+  {tabs}
+  <section id="pane-local">
+    <form method="post" action="/login" autocomplete="on">
+      <label>用户名<input name="username" value="admin" required autofocus></label>
+      <label>密码<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="primary" type="submit">登录</button>
+      <div class="err">{msgs.get(err, "")}</div>
+    </form>
+    <p class="hint" style="margin-top:14px">首次登录使用 admin / admin，登录后必须修改密码。</p>
+  </section>
+  {sso_pane}
+</div>
+<script>
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+  document.getElementById('pane-local').hidden = b.dataset.tab!=='local';
+  document.getElementById('pane-sso').hidden = b.dataset.tab!=='sso';
+}});
+</script>"""
+    return _auth_doc("登录", body)
+
+
+def change_password_html(err: str = "") -> HTMLResponse:
+    msgs = {"old": "当前密码不正确", "short": "新密码至少 8 位",
+            "match": "两次输入不一致", "same": "新密码不能是 admin"}
+    body = f"""
+<div class="wrap">
+  <div class="logo"></div>
+  <h1>修改初始密码</h1>
+  <div class="sub">First login · change password</div>
+  <form method="post" action="/change-password">
+    <label>当前密码<input name="old" type="password" required autofocus autocomplete="current-password"></label>
+    <label>新密码（至少 8 位）<input name="new" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>确认新密码<input name="confirm" type="password" required minlength="8" autocomplete="new-password"></label>
+    <button class="primary" type="submit">保存新密码</button>
+    <div class="err">{msgs.get(err, "")}</div>
+  </form>
+</div>"""
+    return _auth_doc("修改密码", body)
 
 
 def verify_ticket(ticket: str) -> dict:
@@ -124,21 +306,27 @@ def do_callback(request: Request):
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    if not SSO_ON:
-        return await call_next(request)
     path = request.url.path
-    # 回调路径、登录/登出入口、静态文件放行
-    if path in ("/callback", "/login", "/logout") or path.startswith("/static"):
+    # 登录相关入口与静态资源放行
+    if path in ("/login", "/logout", "/sso-login") or path.startswith("/static"):
         return await call_next(request)
     # 只有首页带 ticket 才放行（由视图兑换）；/api、/media、/outputs 等一律要求会话，
     # 否则任何人加个 ?ticket=任意值就能绕过登录
-    if path == "/" and request.query_params.get("ticket"):
+    if path == "/callback" or (path == "/" and request.query_params.get("ticket") and SSO_ON):
         return await call_next(request)
-    if request.session.get("user"):
-        return await call_next(request)
-    if path.startswith("/api/") or path.startswith("/outputs/"):
-        return JSONResponse({"detail": "未登录"}, status_code=401)
-    return RedirectResponse(f"{YZ_LOGIN}/login?from=id:{YZ_APP_ID}", status_code=302)
+    user = request.session.get("user")
+    if not user:
+        if path.startswith("/api/") or path.startswith("/outputs/"):
+            return JSONResponse({"detail": "未登录"}, status_code=401)
+        if SSO_ENABLED:
+            return RedirectResponse(f"{YZ_LOGIN}/login?from=id:{YZ_APP_ID}", status_code=302)
+        return RedirectResponse("/login", status_code=302)
+    # 首次登录必须先改密码
+    if user.get("must_change") and path != "/change-password":
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "请先修改初始密码"}, status_code=403)
+        return RedirectResponse("/change-password", status_code=302)
+    return await call_next(request)
 
 
 def _csrf_ok(request: Request) -> bool:
@@ -480,14 +668,80 @@ def callback(request: Request):
 
 
 @app.get("/login")
-def login():
+def login(request: Request):
+    user = request.session.get("user")
+    if user:
+        if user.get("must_change"):
+            return RedirectResponse("/change-password", status_code=302)
+        return RedirectResponse("/", status_code=302)
+    return login_html(request.query_params.get("err", ""))
+
+
+@app.post("/login")
+def login_submit(request: Request, username: str = Form(""), password: str = Form("")):
+    ip = request.client.host if request.client else "-"
+    if not login_allowed(ip):
+        return RedirectResponse("/login?err=locked", status_code=302)
+    if not check_password(username.strip(), password):
+        login_failed(ip)
+        return RedirectResponse("/login?err=1", status_code=302)
+    d = read_auth()
+    request.session.clear()          # 防会话固定：登录成功换新会话
+    request.session["user"] = {"id": "local", "username": d.get("username", "admin"),
+                               "display_name": d.get("username", "admin"),
+                               "is_admin": True, "auth": "local",
+                               "must_change": bool(d.get("must_change"))}
+    if d.get("must_change"):
+        return RedirectResponse("/change-password", status_code=302)
+    return RedirectResponse("/", status_code=302)
+
+
+@app.get("/sso-login")
+def sso_login():
+    if not SSO_ON:
+        raise HTTPException(404, "未配置统一登录")
     return RedirectResponse(f"{YZ_LOGIN}/login?from=id:{YZ_APP_ID}", status_code=302)
+
+
+@app.get("/change-password")
+def change_password(request: Request):
+    user = request.session.get("user") or {}
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    return change_password_html(request.query_params.get("err", ""))
+
+
+@app.post("/change-password")
+def change_password_submit(request: Request, old: str = Form(""), new: str = Form(""),
+                           confirm: str = Form("")):
+    user = request.session.get("user") or {}
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if not check_password(user.get("username", ""), old):
+        return RedirectResponse("/change-password?err=old", status_code=302)
+    if len(new) < 8:
+        return RedirectResponse("/change-password?err=short", status_code=302)
+    if new != confirm:
+        return RedirectResponse("/change-password?err=match", status_code=302)
+    if new == "admin":
+        return RedirectResponse("/change-password?err=same", status_code=302)
+    d = read_auth()
+    salt = secrets.token_bytes(16)
+    d["salt"] = salt.hex()
+    d["hash"] = _hash_password(new, salt)
+    d["must_change"] = False
+    d["updated"] = int(time.time())
+    _write_auth(d)
+    request.session["user"]["must_change"] = False
+    return RedirectResponse("/", status_code=302)
 
 
 @app.get("/logout")
 def logout(request: Request):
     request.session.clear()
-    return RedirectResponse(f"{YZ_LOGIN}/logout?from=id:{YZ_APP_ID}", status_code=302)
+    if SSO_ENABLED:
+        return RedirectResponse(f"{YZ_LOGIN}/logout?from=id:{YZ_APP_ID}", status_code=302)
+    return RedirectResponse("/login", status_code=302)
 
 
 EDITOR_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -594,8 +848,10 @@ def editor_page(request: Request):
 
 @app.get("/api/me")
 def me(request: Request):
-    return {"user": request.session.get("user"), "sso": SSO_ON, "app_id": YZ_APP_ID,
-            "version": APP_VERSION}
+    u = request.session.get("user")
+    return {"user": u, "sso": SSO_ON, "sso_enabled": SSO_ENABLED, "mode": AUTH_MODE,
+            "must_change": bool((u or {}).get("must_change")),
+            "app_id": YZ_APP_ID, "version": APP_VERSION}
 
 
 VIEWER_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">

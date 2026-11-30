@@ -3,3 +3,5 @@ __pycache__/
 sso.env
 *.bak
 .DS_Store
+auth.json
+.session_secret
