@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.9"
+APP_VERSION = "1.1.10"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -662,6 +662,31 @@ def validate_scene_params(payload) -> dict:
     return out
 
 
+def read_pose_info(name: str):
+    """位姿产物的摘要：采用帧数、稀疏点云点数、生成时间"""
+    t = scene_dir(name) / "transforms.json"
+    if not t.exists():
+        return None
+    try:
+        frames = len(json.loads(t.read_text("utf-8")).get("frames", []))
+    except Exception:  # noqa: BLE001
+        return None
+    points = None
+    ply = scene_dir(name) / "sparse_pc.ply"
+    try:
+        head = ply.read_text("utf-8", "ignore")[:2000]
+        m = re.search(r"element vertex (\d+)", head)
+        if m:
+            points = int(m.group(1))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        mtime = int(t.stat().st_mtime)
+    except OSError:
+        mtime = None
+    return {"frames": frames, "points": points, "mtime": mtime}
+
+
 def scene_info(name: str):
     d = scene_dir(name)
     imgs = list_images(name)
@@ -676,6 +701,7 @@ def scene_info(name: str):
         "cover": cover,
         "params": read_scene_params(name),
         "processed": (d / "transforms.json").exists(),
+        "pose": read_pose_info(name),
         "has_checkpoint": cfg is not None,
         "config": to_container(cfg) if cfg else None,
         "ply": str(ply.relative_to(OUT)) if ply else None,

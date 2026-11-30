@@ -56,6 +56,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .cover-badge{position:absolute;left:10px;bottom:10px;font-size:11px;padding:2px 9px;border-radius:999px;background:rgba(8,8,9,.74);color:var(--dim);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)}
 .cover-badge.ok{color:#8de0ab;border-color:rgba(98,201,143,.5)}
 .cover-badge.warn{color:#f0b45c;border-color:rgba(232,163,61,.45)}
+.cover-badge.bad{color:#ff9d9d;border-color:rgba(224,96,96,.6)}
 .scene-body{padding:12px 14px 14px}
 .scene h3{margin:0 0 6px;font-size:16.5px;letter-spacing:.2px}
 .scene .card-x{top:10px;right:10px;z-index:2;background:rgba(10,10,11,.74);backdrop-filter:blur(4px)}
@@ -816,7 +817,10 @@ function sceneCard(s) {
     ph.textContent = (s.name || '?').slice(0, 1);
     cover.append(ph);
   }
-  const badge = el('span', {class: 'cover-badge' + (s.has_checkpoint ? ' ok' : (s.processed ? ' warn' : ''))});
+  const ratio = s.pose && s.images ? s.pose.frames / s.images : 1;
+  const badge = el('span', {class: 'cover-badge' + (s.has_checkpoint ? ' ok'
+    : (ratio < 0.5 && s.pose ? ' bad' : (s.processed ? ' warn' : '')))});
+  if (s.pose && ratio < 0.5) badge.title = `位姿只采用了 ${s.pose.frames}/${s.images} 张，覆盖率低`;
   badge.textContent = state;
   cover.append(badge);
   const bDel = btn('删除', 'trash', 'danger card-x');
@@ -830,6 +834,12 @@ function sceneCard(s) {
   meta.append(document.createTextNode('照片 '));
   const bImg = el('b'); bImg.textContent = String(s.images); meta.append(bImg);
   meta.append(document.createTextNode(' 张'));
+  if (s.pose) {
+    const pct = s.images ? Math.round(s.pose.frames * 100 / s.images) : 0;
+    meta.append(document.createTextNode(' · 位姿 '));
+    const bp = el('b'); bp.textContent = `${s.pose.frames}/${s.images}`; meta.append(bp);
+    meta.append(document.createTextNode(` 张（${pct}%）`));
+  }
   if (s.ply) {
     meta.append(document.createTextNode(' · 模型 '));
     const bPly = el('b'); bPly.textContent = String(s.ply_size); meta.append(bPly);
@@ -941,7 +951,11 @@ function actionsRow(s) {
 async function renderDetail(s) {
   $('#dName').textContent = s.name;
   const state = !s.processed ? '未生成位姿' : (s.has_checkpoint ? '已训练' : '位姿已就绪');
-  $('#dMeta').textContent = `${s.images} 张照片 · ${state}${s.ply ? ' · 模型 ' + s.ply_size + ' MB' : ''}`;
+  const poseTxt = s.pose
+    ? ` · 位姿 ${s.pose.frames}/${s.images} 张（${Math.round(s.pose.frames * 100 / (s.images || 1))}%）`
+      + (s.pose.points ? ` · 点云 ${s.pose.points.toLocaleString()} 点` : '')
+    : '';
+  $('#dMeta').textContent = `${s.images} 张照片 · ${state}${poseTxt}${s.ply ? ' · 模型 ' + s.ply_size + ' MB' : ''}`;
   const acts = $('#dActions'); acts.innerHTML = ''; acts.append(actionsRow(s));
 
   if (!sceneImages.length) {
