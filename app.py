@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.15"
+APP_VERSION = "1.1.16"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2068,7 +2068,14 @@ def job_progress(jid: str):
             step, p = hits[-1]
             pct, stage = float(p), f"第 {step} 步"
         elif txt:
-            pct, stage = 2.0, "加载模型 / 初始化"
+            if "Caching / undistorting" in txt:
+                # 403 张大图去畸变要几分钟且没有百分比输出，按时间给个感知
+                elapsed = time.time() - (j.get("started") or time.time())
+                pct = min(12.0, 2.0 + max(0.0, elapsed) / 60.0)
+                mm, ss = divmod(int(max(0, elapsed)), 60)
+                stage = f"缓存 / 去畸变图像（CPU，已运行 {mm} 分 {ss} 秒）"
+            else:
+                pct, stage = 2.0, "加载模型 / 初始化"
     elif action == "process":
         phases = [("Copying images", 2.0, 10.0, "复制照片"),
                   ("Extracting features", 10.0, 22.0, "特征提取"),
