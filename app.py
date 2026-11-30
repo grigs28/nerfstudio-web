@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.12"
+APP_VERSION = "1.1.13"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -658,6 +658,7 @@ def validate_scene_params(payload) -> dict:
             "refine": bool(pr.get("refine", True)),
             "crop": crop, "downscales": downscales, "blur": blur,
             "interval": interval, "min_frames": min_frames, "max_frames": max_frames,
+            "gpu": bool(pr.get("gpu", True)),
         }
     return out
 
@@ -1711,6 +1712,8 @@ def run(action: str, request: Request, name: str, payload: dict | None = None):
         if not (0 <= ds <= 6):
             raise HTTPException(400, "downscales 需在 0~6 之间")
         pargs += ["--num-downscales", str(ds)]
+        if payload.get("gpu") is False:
+            pargs.append("--no-gpu")
         inner = (f"ns-process-data images --data {shlex.quote(to_container(src))} "
                  f"--output-dir {shlex.quote(to_container(sdir))} "
                  + " ".join(shlex.quote(a) for a in pargs))

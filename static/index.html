@@ -445,10 +445,10 @@ function openParams(scene) {
     body.innerHTML = '';
     const p = sceneProcess(scene);
     const match = select([
-      ['auto', '自动（推荐）'],
-      ['vocab_tree', '词袋（100~500 张）'],
-      ['exhaustive', '穷举（<100 张，最准）'],
-      ['sequential', '顺序（视频抽帧）'],
+      ['auto', '自动（推荐）：有视频用顺序，否则词袋'],
+      ['vocab_tree', '词袋 vocab_tree（100~2000 张，跨段最稳）'],
+      ['exhaustive', '穷举 exhaustive（<100 张最准，很慢）'],
+      ['sequential', '顺序 sequential（平稳连续视频）'],
     ], p.match || 'auto');
     const cam = select([
       ['perspective', '透视（手机主摄）'],
@@ -478,6 +478,27 @@ function openParams(scene) {
     const blurIn = el('input', {type: 'number', min: '0', max: '1000', step: '10'});
     blurIn.value = p.blur == null ? 100 : p.blur;
     blurIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+    const gpuLab = (() => {
+      const lab = el('label'); lab.style.cssText = 'display:flex;gap:8px;align-items:center;cursor:pointer';
+      const cb = el('input', {type: 'checkbox'}); cb.checked = p.gpu !== false;
+      lab.append(cb, document.createTextNode('使用 GPU 做特征提取与匹配（推荐开）')); lab._cb = cb; return lab;
+    })();
+    const help = el('details');
+    help.style.cssText = 'margin:0 0 10px;background:#101012;border:1px solid var(--line);border-radius:8px;padding:8px 12px';
+    help.innerHTML = '<summary style="cursor:pointer;font-weight:600;color:var(--fg)">参数说明（每一项是什么意思、怎么选）</summary>'
+      + '<div class="hint" style="line-height:1.9;margin-top:6px">'
+      + '<b>匹配方式</b>：决定 COLMAP 怎么在各照片间找同名点。<br>'
+      + '· 自动：场景里有视频抽帧就用「顺序」，纯照片用「词袋」。<br>'
+      + '· 词袋：把每张图的特征归纳成“视觉单词”，找视觉上相似的帧，不限拍摄顺序；适合 100~2000 张、视频断链、绕圈拍摄。首次使用会自动下载约 100MB 词袋文件。<br>'
+      + '· 穷举：所有照片两两比对，最准但耗时随张数平方增长，只适合 &lt;100 张。<br>'
+      + '· 顺序：只比相邻帧，适合平稳连续的视频；中间一旦断链，后面会全部丢失。<br>'
+      + '<b>相机类型</b>：手机主摄/普通相机选「透视」；全景相机选「全景」；鱼眼镜头选「鱼眼」。<br>'
+      + '<b>内参优化</b>：平差时一并优化焦距和畸变，通常更准，速度略慢。<br>'
+      + '<b>边缘裁剪</b>：按百分比裁掉画面四边，用来去掉广角畸变边、入镜的手指/脚。<br>'
+      + '<b>降采样层数</b>：生成几档缩小副本（1/2、1/4、1/8）供训练选清晰度；3 最灵活，2 省磁盘。<br>'
+      + '<b>模糊剔除阈值</b>：视频抽帧时逐帧算清晰度，低于此值判为模糊并丢弃；默认 100，夜景可降到 50。<br>'
+      + '<b>GPU 加速</b>：特征提取和匹配走显卡；关掉则纯 CPU，非常慢。'
+      + '</div>';
     const save = btn('保存位姿参数', 'check', 'primary');
     save.onclick = async () => {
       const raw = [...cropRow.querySelectorAll('input')].map(x => parseInt(x.value || '0', 10));
@@ -488,6 +509,7 @@ function openParams(scene) {
         match: match.value, camera: cam.value, refine: refineLab._cb.checked,
         crop: raw.map(v => v / 100), downscales: Math.max(0, Math.min(6, parseInt(dsIn.value || '3', 10))),
         blur: Math.max(0, Math.min(1000, parseInt(blurIn.value || '100', 10))),
+        gpu: gpuLab._cb.checked,
       };
       try {
         await saveSceneParams(scene, {process: proc});
@@ -500,12 +522,14 @@ function openParams(scene) {
     foot.style.marginTop = '14px';
     foot.append(save, cancel);
     body.append(
-      field('匹配方式', match, '自动：视频抽帧场景用「顺序」，其余用「词袋」。穷举最准但 O(N²)，只适合 <100 张'),
+      help,
+      field('匹配方式', match, '词袋：找视觉相似的帧，适合断链视频与无序照片；顺序：只比相邻帧；穷举：最准但最慢（<100 张）'),
       field('相机类型', cam, '手机主摄选「透视」；全景相机选「全景」；鱼眼镜头选「鱼眼」'),
       field('内参优化', refineLab, '开：平差时一并优化焦距/畸变，通常更准；关可加快速度'),
       field('边缘裁剪（%）', cropRow, '裁掉画面四边，常用于去掉手机广角的畸变边和入镜的手/脚'),
-      field('降采样层数', dsIn, '默认 3（生成 1/2、1/4、1/8 副本）；0 表示不生成'),
-      field('模糊剔除阈值', blurIn, '视频抽帧时，拉普拉斯方差低于此值判为模糊并丢弃；默认 100，夜景/低对比可降到 50 保留更多帧，调高则更严格'),
+      field('降采样层数', dsIn, '默认 3（生成 1/2、1/4、1/8 副本）；2 省磁盘；0 表示不生成'),
+      field('模糊剔除阈值', blurIn, '视频抽帧时，拉普拉斯方差低于此值判为模糊并丢弃；默认 100，夜景/低对比可降到 50'),
+      field('GPU 加速', gpuLab, '特征提取与匹配用显卡，速度快；关闭则纯 CPU（很慢，仅排查问题时用）'),
       foot);
   };
 
