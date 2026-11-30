@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.8"
+APP_VERSION = "1.1.9"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2055,12 +2055,18 @@ def job_progress(jid: str):
                 pct, stage = lo, name
         if "All DONE" in txt:
             pct, stage = 100.0, "位姿完成"
+        elif "Done matching COLMAP features" in txt and status == "running":
+            # 建图 / 平差阶段 COLMAP 不输出百分比，按运行时间估算，至少让进度在走
+            elapsed = time.time() - (j.get("started") or time.time())
+            pct = min(95.0, 60.0 + elapsed / 12.0)
+            mm, ss = divmod(int(max(0, elapsed)), 60)
+            stage = f"建图 / 光束法平差（CPU，已运行 {mm} 分 {ss} 秒）"
         elif pct is None:
             pct, stage = 1.0, "启动中"
         if stage and "匹配" in stage:
             try:
                 import sqlite3
-                db = scene_dir(name) / "colmap" / "database.db"
+                db = scene_dir(j.get("scene") or "") / "colmap" / "database.db"
                 if db.exists():
                     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
                     n = con.execute("select count(*) from two_view_geometries").fetchone()[0]
