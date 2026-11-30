@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.14"
+APP_VERSION = "1.1.15"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2147,13 +2147,24 @@ def stop_job(jid: str):
         raise HTTPException(404, "没有这个任务")
     j["stopped"] = True     # 先打标记，watch 线程收尾时不要写成 succeeded
     act = j.get("action")
-    pat = {"viewer": "'[b]in/ns-viewer'",
-           "train": "'[n]s-train'",
-           "process": "'[n]s-process-data'; pkill -f '[c]olmap'",
-           "export": "'[n]s-export'"}.get(act)
-    if pat:
+    jid = j.get("id") or ""
+    scene = j.get("scene") or ""
+    # 只杀这个任务自己的进程（命令行里带 <jid>-<action>），避免误杀别的场景正在跑的任务
+    kills = []
+    if jid:
+        kills.append(f"pkill -f '{jid}-{act}'")
+        if act == "process" and scene:
+            kills.append(f"pkill -f '[c]olmap.*{scene}'")
+    else:
+        pat = {"viewer": "'[b]in/ns-viewer'",
+               "train": "'[n]s-train'",
+               "process": "'[n]s-process-data'; pkill -f '[c]olmap'",
+               "export": "'[n]s-export'"}.get(act)
+        if pat:
+            kills.append(f"pkill -f {pat}")
+    for k in kills:
         try:
-            subprocess.run(["docker", "exec", CONTAINER, "sh", "-c", f"pkill -f {pat}"],
+            subprocess.run(["docker", "exec", CONTAINER, "sh", "-c", k],
                            capture_output=True, text=True, timeout=20)
         except Exception:  # noqa: BLE001
             pass
