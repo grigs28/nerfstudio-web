@@ -1,0 +1,978 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nerfstudio 管理台</title>
+<style>
+:root{--bg:#0c0c0e;--bg2:#121214;--card:#161619;--line:#2a2a2f;--line2:#3a3a41;--fg:#e9e7e2;--dim:#9a968e;--acc:#e8a33d;--acc-ink:#1b1409;--acc2:#4cc9c0;--ok:#62c98f;--warn:#e8a33d;--err:#e06060}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  background-image:radial-gradient(1000px 480px at 85% -15%,rgba(232,163,61,.10),transparent 62%),
+                   radial-gradient(800px 420px at 4% 105%,rgba(76,201,192,.05),transparent 60%);background-attachment:fixed}
+header{display:flex;align-items:center;gap:14px;padding:11px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap;
+  background:rgba(12,12,14,.86);backdrop-filter:blur(10px)}
+.logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 0 16px rgba(232,163,61,.35)}
+.sub{font:11px ui-monospace,Menlo,monospace;color:var(--dim);letter-spacing:1.4px;text-transform:uppercase}
+h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.3px}
+.tag{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+.tag.on{color:var(--ok);border-color:rgba(98,201,143,.55)}
+.tag.off{color:var(--err);border-color:rgba(224,96,96,.55)}
+main{padding:12px 16px 28px;width:100%;max-width:none}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,24vw,470px);gap:16px;align-items:start;width:100%}
+@media(max-width:1100px){.layout{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=number]{background:#101012;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px 10px;font:inherit}
+input[type=file]{color:var(--dim)}
+select{background:#101012;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:6px 8px;font:inherit;max-width:100%}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#1e1e22;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
+button .ico{flex:none;opacity:.9}
+button.primary .ico{opacity:1}
+button:hover:not(:disabled){border-color:var(--acc);background:#24211b}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+button.primary:hover:not(:disabled){background:#f2b355;border-color:#f2b355}
+button.danger{color:var(--err)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px}
+.scene{padding:0;overflow:hidden;cursor:pointer;transition:border-color .18s,transform .18s,box-shadow .18s,background .18s}
+.scene:hover{border-color:var(--acc);transform:translateY(-2px);box-shadow:0 10px 28px rgba(0,0,0,.35)}
+.cover{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,#1a1915,#0e0d0c);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cover::after{content:'';position:absolute;inset:9px;pointer-events:none;transition:inset .22s ease;
+  background:
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) left top/16px 1.5px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) left top/1.5px 16px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) right top/16px 1.5px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) right top/1.5px 16px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) left bottom/16px 1.5px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) left bottom/1.5px 16px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) right bottom/16px 1.5px no-repeat,
+    linear-gradient(rgba(233,231,226,.5),rgba(233,231,226,.5)) right bottom/1.5px 16px no-repeat}
+.scene:hover .cover::after{inset:14px}
+.cover img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .4s}
+.scene:hover .cover img{transform:scale(1.035)}
+.cover.empty .ph{font-size:46px;font-weight:700;color:#3a352c;letter-spacing:2px}
+.cover-badge{position:absolute;left:10px;bottom:10px;font-size:11px;padding:2px 9px;border-radius:999px;background:rgba(8,8,9,.74);color:var(--dim);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)}
+.cover-badge.ok{color:#8de0ab;border-color:rgba(98,201,143,.5)}
+.cover-badge.warn{color:#f0b45c;border-color:rgba(232,163,61,.45)}
+.scene-body{padding:12px 14px 14px}
+.scene h3{margin:0 0 6px;font-size:16.5px;letter-spacing:.2px}
+.scene .card-x{top:10px;right:10px;z-index:2;background:rgba(10,10,11,.74);backdrop-filter:blur(4px)}
+.card-x{position:absolute;top:10px;right:10px;padding:3px 10px;font-size:12px}
+.meta{color:var(--dim);font-size:12.5px;margin-bottom:0}
+.meta b{color:var(--fg);font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+pre{background:#0b0b0d;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:#cfd6e4}
+.hint{color:var(--dim);font-size:12px}
+a{color:var(--acc)}
+.status{font-size:12px;padding:2px 8px;border-radius:6px;background:#1e1e21;color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+.status.running{color:var(--warn)}
+.status.succeeded{color:var(--ok)}
+.status.failed{color:var(--err)}
+.status.stopped{color:#9aa4b2}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.thumb{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:zoom-in;background:#0c0c0e;aspect-ratio:4/3}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
+.thumb:hover img{transform:scale(1.05)}
+.thumb-x{position:absolute;top:6px;right:6px;width:24px;height:24px;padding:0;border-radius:50%;line-height:1;background:rgba(0,0,0,.62);color:#fff;font-size:15px;border:1px solid rgba(255,255,255,.25);z-index:2}
+.thumb-x:hover{background:var(--err);border-color:var(--err)}
+.thumb .fn{position:absolute;left:0;right:0;bottom:0;font-size:11px;padding:2px 6px;background:rgba(0,0,0,.55);color:#cbd3e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lightbox{position:fixed;inset:0;background:rgba(5,7,10,.94);display:none;z-index:50;align-items:center;justify-content:center}
+#lightbox img{max-width:92vw;max-height:86vh;object-fit:contain;border-radius:6px}
+#lightbox .lb-bar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:12px 16px;color:#cfd6e4;font-size:13px}
+#lightbox button{background:#1e1e22}
+#msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d2430;border:1px solid var(--line);padding:10px 16px;border-radius:8px;display:none;max-width:80vw;z-index:60}
+/* 指南 */
+.guide summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:#fff;padding:2px 0}
+.guide summary::-webkit-details-marker{display:none}
+.guide summary .chev{display:inline-block;font-size:14px;color:var(--acc);transition:transform .18s}
+.guide[open] summary .chev{transform:rotate(90deg)}
+.guide summary .badge{font-size:11px;font-weight:600;color:#0c0e12;background:var(--acc);border-radius:999px;padding:1px 8px}
+.guide-grid{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.guide-col{background:#141311;border:1px solid #3a352c;border-radius:8px;padding:12px 14px}
+.guide-col h4{margin:0 0 8px;font-size:14.5px;color:#fff;border-left:3px solid var(--acc);padding-left:8px;line-height:1.3}
+.guide-col ul,.guide-col ol{margin:0;padding-left:18px;font-size:13.5px;line-height:1.75;color:#eef1f6}
+.guide-col li{margin-bottom:2px}
+.guide-col b{color:#fff;background:rgba(232,163,61,.16);padding:1px 5px;border-radius:4px}
+.guide-col code{background:#26221a;color:#f0d9b5;padding:0 4px;border-radius:3px;font-size:12.5px}
+/* 右侧日志栏 */
+.logpane{position:sticky;top:68px;max-height:calc(100vh - 88px);display:flex;flex-direction:column}
+.logpane pre{flex:1;margin:8px 0 0;max-height:none;min-height:180px}
+.lp-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.mini{padding:3px 10px;font-size:12px}
+.mini.on{background:#2a2418;border-color:var(--acc);color:#f5d9ac}
+.prog{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.prog-head{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:6px}
+.prog-head #progPct{color:var(--fg);font-weight:600}
+.bar{height:8px;background:#0b0d11;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));width:0;transition:width .4s}
+.bar i.fail{background:var(--err)}
+.bar i.stop{background:#8b95a7}
+.prog-sub{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-top:6px;gap:8px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+a#logout{display:inline-flex;align-items:center;gap:6px}
+a#viewer{display:inline-flex;align-items:center;gap:5px;text-decoration:none}
+a#viewerLink{display:inline-flex;align-items:center;gap:6px}
+a#viewer:hover{text-decoration:underline}
+.thumb-x{display:inline-flex}
+#lightbox button{display:inline-flex;align-items:center;gap:6px}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo"></span>
+  <h1>Nerfstudio 管理台</h1>
+  <span class="sub">3D Reconstruction</span>
+  <span id="ctr" class="tag">容器状态…</span>
+  <a id="viewer" href="/viewer" target="_blank" rel="noopener">打开查看器</a>
+  <span class="hint">GPU2 · splatfacto</span>
+  <button id="restartBtn" onclick="restartContainer()" title="训练报 CUDA/NVML 错误时点这里">重启容器</button>
+  <span id="who" class="tag" style="margin-left:auto;display:none"></span>
+  <a id="logout" href="/logout" style="padding:4px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--fg)" title="退出登录（同时退出 yz-login）">退出登录</a>
+  <span id="ver" class="hint" style="font-family:ui-monospace,monospace"></span>
+</header>
+<main>
+  <div class="layout">
+    <div class="main-col">
+      <section id="listView">
+        <details class="card guide" id="guide" open>
+          <summary><span class="chev">▶</span> 拍摄要求 + 操作步骤 <span class="badge">第一次用先看这个</span></summary>
+          <div class="guide-grid">
+            <div class="guide-col">
+              <h4>一、拍摄要求（手机原图）</h4>
+              <ul>
+                <li>用主摄拍<b>原生照片</b>，别用截图、别经微信转发压缩</li>
+                <li><b>固定焦距</b>，全程不要切超广角/长焦</li>
+                <li>沿路线<b>缓慢平移</b>，相邻照片重叠 ≥ 70%，每个站位转一圈</li>
+                <li>必须覆盖：入口、中央、两侧墙面、柱面、<b>楼梯、二层走廊</b>（不同高度）</li>
+                <li>主屏显示<b>固定画面</b>；避开采光顶强光直射与玻璃反光</li>
+                <li>先拍 <b>100 张</b>跑通流程，成功后再扩到 <b>300 张</b></li>
+              </ul>
+            </div>
+            <div class="guide-col">
+              <h4>二、操作步骤</h4>
+              <ol>
+                <li>新建场景（如 <code>hall</code>）</li>
+                <li>点卡片进入场景，上传照片（原图 100~300 张）</li>
+                <li>点「<b>生成位姿</b>」：COLMAP 算相机位置，几分钟</li>
+                <li>点「<b>训练</b>」：Splatfacto 30k 步，约 30 分钟，显存仅 ~6 GB</li>
+                <li>训练中可点「<a href="/viewer" target="_blank">查看器</a>」边练边看</li>
+                <li>点「<b>SuperSplat 编辑</b>」：自动载入模型，清理噪点、裁剪，导出压缩模型用于网页/大屏（要先备份就点「导出 ply」下载原文件）</li>
+              </ol>
+            </div>
+            <div class="guide-col">
+              <h4>三、注意事项</h4>
+              <ul>
+                <li>同一时间<b>只跑一个任务</b>（GPU2 单卡）</li>
+                <li>训练报 CUDA / NVML 错误 → 点右上角「<b>重启容器</b>」再试</li>
+                <li>数据都在 <code>/opt/nerfstudio</code>：<code>data/</code> 照片与位姿、<code>outputs/</code> 模型</li>
+                <li>查看器：<b>左键旋转</b> / 右键平移 / 滚轮缩放</li>
+                <li><b>SuperSplat</b>：已内嵌在管理台（<code>/supersplat/</code>），详情页点按钮即可载入当前场景，无需手动拖文件；需要 WebGPU 浏览器（新版 Chrome/Edge）</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+
+        <div class="card">
+          <div class="row">
+            <input id="newName" type="text" placeholder="项目名称，如 大厅" size="18">
+            <input id="newDir" type="text" placeholder="目录名（英文，可空）" size="16">
+            <button id="createBtn" class="primary" onclick="createScene()">新建场景</button>
+            <span class="hint">点场景卡片进入，可预览照片、上传、训练</span>
+          </div>
+        </div>
+
+        <div class="card" id="busyCard" style="display:none;border-color:var(--warn)">
+          <div class="row" style="justify-content:space-between">
+            <span>⏳ <b id="busyWho"></b> 正在跑 <b id="busyWhat"></b>，同一时间只能跑一个任务，请等他结束</span>
+            <a href="#logPane" onclick="document.getElementById('logPane').scrollIntoView({behavior:'smooth'});return false;">查看进度 →</a>
+          </div>
+        </div>
+
+        <div id="scenes" class="scenes"></div>
+      </section>
+
+      <section id="detailView" style="display:none">
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <div class="row">
+              <button id="backBtn" onclick="backToList()">返回</button>
+              <b id="dName" style="font-size:15px"></b>
+              <span class="hint" id="dMeta"></span>
+            </div>
+            <div class="row" id="dActions"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px">
+            <b>照片</b><span class="hint" id="dCount"></span>
+          </div>
+          <div id="thumbs" class="thumbs"></div>
+          <div id="dEmpty" class="hint" style="display:none">还没有照片，点上方「上传照片」。</div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="card logpane" id="logPane">
+      <div class="lp-head">
+        <div class="row" style="gap:6px">
+          <button id="tabJob" class="mini on" onclick="setLogMode('job')">任务日志</button>
+          <button id="tabDocker" class="mini" onclick="setLogMode('docker')">容器日志</button>
+        </div>
+        <span id="jobStatus" class="status">-</span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <select id="jobSel" style="flex:1"></select>
+        <button id="stopBtn" class="danger" onclick="stopJob()">停止</button>
+      </div>
+      <div class="hint" id="jobMeta">（暂无任务）</div>
+      <a id="viewerLink" href="/viewer" target="_blank" rel="noopener"
+         style="display:none;margin:4px 0 2px;font-size:12px">↗ 打开查看器（训练/查看运行中）</a>
+      <pre id="jobLog">（暂无任务）</pre>
+      <div class="hint" id="followHint"></div>
+      <div class="prog" id="progBox">
+        <div class="prog-head"><span id="progName">任务进度</span><span id="progPct">—</span></div>
+        <div class="bar"><i id="progBar" style="width:0%"></i></div>
+        <div class="prog-sub"><span id="progStage">（暂无任务）</span><span id="progState"></span></div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<div id="lightbox">
+  <div class="lb-bar"><span id="lbName"></span><button onclick="closeLightbox()">关闭 (Esc)</button></div>
+  <button id="lbPrev" style="position:absolute;left:16px;top:50%">‹</button>
+  <img id="lbImg" src="" alt="">
+  <button id="lbNext" style="position:absolute;right:16px;top:50%">›</button>
+</div>
+<div id="conflictModal" style="position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;justify-content:center;z-index:70">
+  <div class="card" style="max-width:560px;margin:0">
+    <h3 style="margin:0 0 8px">同名照片，内容不同</h3>
+    <p class="hint" id="cfList" style="word-break:break-all"></p>
+    <p class="hint">这些文件名和已上传的一样，但内容不一样。要怎么处理？</p>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" onclick="resolveConflict('overwrite')">覆盖原图</button>
+      <button onclick="resolveConflict('rename')">都保留（另存 _2）</button>
+      <button onclick="resolveConflict('skip')">跳过这些</button>
+    </div>
+  </div>
+</div>
+<div id="msg"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let currentScene = null, sceneImages = [], lbIndex = 0;
+let jobs = [], selJobId = null, lastLog = '', logMode = 'job', activeJob = null;
+const ASSET_OK = {supersplat: false, supersplat2: false};
+
+/* ---------- 图标（内联 SVG，不依赖外部资源） ---------- */
+const ICON = {
+  upload:'<path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/>',
+  cube:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/>',
+  bolt:'<path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/>',
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  download:'<path d="M12 4v12m0 0l-4.5-4.5M12 16l4.5-4.5"/><path d="M5 20h14"/>',
+  magic:'<path d="M15 3V1m0 22v-2M3 15H1m22 0h-2M6 6L4.5 4.5m14.5 14.5L17.5 17.5M6 18l-1.5 1.5M19.5 4.5L18 6"/><path d="M12 8l1.2 2.8L16 12l-2.8 1.2L12 16l-1.2-2.8L8 12l2.8-1.2L12 8z"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H10a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V10a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
+  back:'<path d="M19 12H5m0 0l6-6m-6 6l6 6"/>',
+  trash:'<path d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2m3 0l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+  stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  refresh:'<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 5v6h-6"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  play:'<path d="M8 5l11 7-11 7V5z"/>',
+  logout:'<path d="M9 21H6a2 2 0 01-2-2V5a2 2 0 012-2h3"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  log:'<path d="M4 6h16M4 12h16M4 18h10"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>',
+  check:'<path d="M20 6L9 17l-5-5"/>'
+};
+function svgIcon(name, size = 16) {
+  return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ''}</svg>`;
+}
+/* 带图标的按钮；文字一律用 textContent 写入，避免注入 */
+function btn(label, iconName, cls = '') {
+  const b = document.createElement('button');
+  if (cls) b.className = cls;
+  b.innerHTML = (iconName ? svgIcon(iconName) : '') + '<span></span>';
+  b.querySelector('span').textContent = label;
+  return b;
+}
+/* 给页面里写死的按钮/链接补图标 */
+function decorateStatic() {
+  const add = (sel, ic, size = 16) => {
+    const b = $(sel);
+    if (b && !b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', svgIcon(ic, size));
+  };
+  add('#restartBtn', 'refresh'); add('#stopBtn', 'stop'); add('#createBtn', 'plus');
+  add('#backBtn', 'back'); add('#tabJob', 'log', 14); add('#tabDocker', 'log', 14);
+  add('#logout', 'logout', 14); add('#viewer', 'eye', 14); add('#viewerLink', 'eye', 12);
+}
+
+function toast(t, ms = 3000) {
+  const m = $('#msg'); m.textContent = t; m.style.display = 'block';
+  clearTimeout(window._t); window._t = setTimeout(() => m.style.display = 'none', ms);
+}
+
+/* ---------- 训练参数（含一键预设） ---------- */
+function trainParams() {
+  try { return JSON.parse(localStorage.getItem('ms_train') || '{}') || {}; } catch (e) { return {}; }
+}
+function saveTrainParams(p) { localStorage.setItem('ms_train', JSON.stringify(p)); }
+
+function processParams() {
+  try { return JSON.parse(localStorage.getItem('ms_process') || '{}') || {}; } catch (e) { return {}; }
+}
+function saveProcessParams(p) { localStorage.setItem('ms_process', JSON.stringify(p)); }
+
+function openParams(scene) {
+  const mask = el('div');
+  mask.style.cssText = 'position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:80';
+  const card = el('div', {class: 'card'});
+  card.style.cssText = 'width:min(600px,94vw);max-height:88vh;overflow:auto;margin:0';
+
+  const head = el('div');
+  head.innerHTML = '<b style="font-size:16px">参数设置</b>';
+  const sub = el('div', {class: 'hint'});
+  sub.textContent = scene.name + ' · 设置只影响下次操作，可随时修改';
+  sub.style.marginBottom = '12px';
+
+  const tabs = el('div', {class: 'row'});
+  tabs.style.marginBottom = '10px';
+  const bTrainTab = btn('训练参数', 'bolt');
+  const bProcTab = btn('生成位姿', 'cube');
+  tabs.append(bTrainTab, bProcTab);
+
+  const body = el('div');
+  card.append(head, sub, tabs, body);
+
+  const select = (opts, cur) => {
+    const x = el('select');
+    x.style.cssText = 'background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+    opts.forEach(([v, t]) => { const o = el('option', {value: v}, t); if (v === cur) o.selected = true; x.append(o); });
+    return x;
+  };
+  const field = (label, control, desc) => {
+    const d = el('div'); d.style.margin = '12px 0';
+    const l = el('div'); l.textContent = label; l.style.cssText = 'font-weight:600;margin-bottom:5px';
+    const hh = el('div', {class: 'hint'}); hh.textContent = desc; hh.style.marginTop = '5px';
+    d.append(l, control, hh); return d;
+  };
+
+  /* ── 训练参数 ── */
+  const renderTrain = () => {
+    bTrainTab.classList.add('primary'); bProcTab.classList.remove('primary');
+    body.innerHTML = '';
+    const p = trainParams();
+    const PRESETS = [
+      ['极速', { quality: 'std', steps: 7000, model: 'splatfacto', cull: false, scale_reg: false }],
+      ['标准', { quality: 'std', steps: 30000, model: 'splatfacto', cull: true, scale_reg: true }],
+      ['高清', { quality: 'hd', steps: 30000, model: 'splatfacto', cull: true, scale_reg: true }],
+      ['高质量', { quality: 'hd', steps: 50000, model: 'splatfacto-big', cull: true, scale_reg: true }],
+      ['超清', { quality: 'full', steps: 50000, model: 'splatfacto', cull: true, scale_reg: true }],
+    ];
+    const qSel = select([['std', '标准（≈1024px，快）'], ['hd', '高清（≈2048px）'], ['full', '超清（原图，显存风险）']], p.quality || 'hd');
+    const mSel = select([['splatfacto', 'splatfacto（≈6GB）'], ['splatfacto-big', 'splatfacto-big（≥12GB）']], p.model || 'splatfacto');
+    const stepsIn = el('input', {type: 'number', min: '500', max: '200000', step: '1000'});
+    stepsIn.value = p.steps || 30000;
+    stepsIn.style.cssText = 'width:150px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+    const mk = (checked, label) => {
+      const lab = el('label'); lab.style.cssText = 'display:flex;gap:8px;align-items:center;cursor:pointer';
+      const cb = el('input', {type: 'checkbox'}); cb.checked = checked;
+      lab.append(cb, document.createTextNode(label)); lab._cb = cb; return lab;
+    };
+    const cullLab = mk(p.cull !== false, '降低剔除阈值（0.005），保留弱高斯');
+    const regLab = mk(p.scale_reg !== false, '尺度正则化，抑制尖刺');
+    const adv = el('div'); adv.append(cullLab, el('br'), regLab);
+    const presetRow = el('div', {class: 'row'});
+    PRESETS.forEach(([label, cfg]) => {
+      const b = btn(label, 'bolt');
+      b.onclick = () => {
+        qSel.value = cfg.quality; mSel.value = cfg.model; stepsIn.value = cfg.steps;
+        cullLab._cb.checked = cfg.cull; regLab._cb.checked = cfg.scale_reg;
+      };
+      presetRow.append(b);
+    });
+    const save = btn('保存训练参数', 'check', 'primary');
+    save.style.marginTop = '14px';
+    save.onclick = () => {
+      saveTrainParams({
+        quality: qSel.value, model: mSel.value,
+        steps: Math.max(500, Math.min(200000, parseInt(stepsIn.value || '30000', 10))),
+        cull: cullLab._cb.checked, scale_reg: regLab._cb.checked,
+      });
+      toast('训练参数已保存'); mask.remove(); refresh();
+    };
+    body.append(
+      field('一键预设', presetRow, '点一下套用整套参数，之后每一项都可以再改'),
+      field('清晰度', qSel, '标准=自动降采样(≈1024px)；高清=1/2(≈2048px)；超清=原图'),
+      field('模型', mSel, 'big 高斯约 2.7 倍，质量更好但显存/时间明显增加'),
+      field('训练步数', stepsIn, '7k 最少；30k 推荐；50k~100k 高质量'),
+      field('高级选项', adv, '少剔除弱高斯 + 尺度正则，减少空洞和尖刺，显存略增'),
+      save);
+  };
+
+  /* ── 生成位姿参数 ── */
+  const renderProc = () => {
+    bProcTab.classList.add('primary'); bTrainTab.classList.remove('primary');
+    body.innerHTML = '';
+    const p = processParams();
+    const match = select([
+      ['auto', '自动（推荐）'],
+      ['vocab_tree', '词袋（100~500 张）'],
+      ['exhaustive', '穷举（<100 张，最准）'],
+      ['sequential', '顺序（视频抽帧）'],
+    ], p.match || 'auto');
+    const cam = select([
+      ['perspective', '透视（手机主摄）'],
+      ['fisheye', '鱼眼'],
+      ['equirectangular', '全景/等距柱状'],
+      ['pinhole', '针孔'],
+    ], p.camera || 'perspective');
+    const refineLab = (() => {
+      const lab = el('label'); lab.style.cssText = 'display:flex;gap:8px;align-items:center;cursor:pointer';
+      const cb = el('input', {type: 'checkbox'}); cb.checked = p.refine !== false;
+      lab.append(cb, document.createTextNode('平差时优化相机内参')); lab._cb = cb; return lab;
+    })();
+    const crop = p.crop || [0, 0, 0, 0];
+    const cropRow = el('div', {class: 'row'});
+    ['上', '下', '左', '右'].forEach((label, i) => {
+      const box = el('div');
+      const l = el('div', {class: 'hint'}); l.textContent = label;
+      const inp = el('input', {type: 'number', min: '0', max: '40', step: '1'});
+      inp.value = Math.round((crop[i] || 0) * 100);
+      inp.style.cssText = 'width:64px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:6px;font:inherit';
+      inp._pct = true;
+      box.append(l, inp); cropRow.append(box);
+    });
+    const dsIn = el('input', {type: 'number', min: '0', max: '6'});
+    dsIn.value = p.downscales == null ? 3 : p.downscales;
+    dsIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+    const save = btn('保存位姿参数', 'check', 'primary');
+    save.style.marginTop = '14px';
+    save.onclick = () => {
+      const raw = [...cropRow.querySelectorAll('input')].map(x => parseInt(x.value || '0', 10));
+      if (raw.some(v => !Number.isFinite(v) || v < 0 || v > 40)) {
+        toast('裁剪比例需在 0~40 之间'); return;
+      }
+      saveProcessParams({
+        match: match.value, camera: cam.value, refine: refineLab._cb.checked,
+        crop: raw.map(v => v / 100), downscales: Math.max(0, Math.min(6, parseInt(dsIn.value || '3', 10))),
+      });
+      toast('位姿参数已保存'); mask.remove(); refresh();
+    };
+    body.append(
+      field('匹配方式', match, '自动：视频抽帧场景用「顺序」，其余用「词袋」。穷举最准但 O(N²)，只适合 <100 张'),
+      field('相机类型', cam, '手机主摄选「透视」；全景相机选「全景」；鱼眼镜头选「鱼眼」'),
+      field('内参优化', refineLab, '开：平差时一并优化焦距/畸变，通常更准；关可加快速度'),
+      field('边缘裁剪（%）', cropRow, '裁掉画面四边，常用于去掉手机广角的畸变边和入镜的手/脚'),
+      field('降采样层数', dsIn, '默认 3（生成 1/2、1/4、1/8 副本）；0 表示不生成'),
+      save);
+  };
+
+  bTrainTab.onclick = renderTrain;
+  bProcTab.onclick = renderProc;
+  mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  renderTrain();
+  mask.append(card);
+  document.body.append(mask);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (r.status === 401) { location.href = '/login'; throw new Error('未登录'); }
+  const txt = await r.text();
+  let data; try { data = JSON.parse(txt) } catch { data = txt }
+  if (!r.ok) throw new Error((data && data.detail) || txt || r.status);
+  return data;
+}
+
+async function whoami() {
+  try {
+    const r = await fetch('/api/me');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (d.user) {
+      const w = $('#who'); w.style.display = 'inline-block';
+      w.textContent = d.user.display_name || d.user.username;
+      if (d.version) document.getElementById('ver').textContent = 'v' + d.version;
+      $('#logout').style.display = 'inline';
+    }
+  } catch {}
+}
+
+function el(tag, attrs = {}, html = '') {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.innerHTML = html; return e;
+}
+
+async function createScene() {
+  const name = $('#newName').value.trim();
+  const id = ($('#newDir').value || '').trim();
+  if (!name) return toast('先填项目名称');
+  try {
+    const r = await api('/api/scenes', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, id})});
+    $('#newName').value = ''; $('#newDir').value = '';
+    toast('已创建 ' + name); openScene(r.id);
+  } catch (e) { toast('创建失败：' + e.message); }
+}
+
+async function upload(name, input) {
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  // 分批：每批最多 20 张或 150MB，避免一次请求过大
+  const batches = [];
+  let cur = [], curSize = 0;
+  for (const f of files) {
+    if (cur.length >= 20 || curSize + f.size > 150 * 1024 * 1024) {
+      if (cur.length) batches.push(cur);
+      cur = []; curSize = 0;
+    }
+    cur.push(f); curSize += f.size;
+  }
+  if (cur.length) batches.push(cur);
+
+  let saved = 0, skipped = [], existing = 0, renamed = 0, vidKept = 0, vidBlur = 0, vidN = 0;
+  for (let i = 0; i < batches.length; i++) {
+    toast(`上传中 ${i + 1}/${batches.length} 批（共 ${files.length} 张）…`, 120000);
+    const fd = new FormData();
+    fd.append('on_conflict', 'ask');
+    for (const f of batches[i]) fd.append('files', f);
+    try {
+      const r = await api(`/api/scenes/${encodeURIComponent(name)}/upload`, {method: 'POST', body: fd});
+      saved += r.saved;
+      skipped = skipped.concat(r.skipped || []);
+      existing += (r.existing || []).length;
+      renamed += (r.renamed || []).length;
+      if (r.videos && r.videos.length) {
+        vidN += r.videos.length;
+        r.videos.forEach(v => { vidKept += (v.kept || 0); vidBlur += (v.blurred || 0); });
+      }
+      if (r.conflicts && r.conflicts.length) {
+        const res = await askConflict(name, r.conflicts[0].token, r.conflicts.map(c => c.name));
+        saved += res.overwritten + res.renamed;
+        if (res.overwritten) renamed += 0;
+      }
+    } catch (e) { toast(`第 ${i + 1} 批失败：` + e.message, 8000); }
+  }
+  let msg = `上传完成：新增 ${saved} 张`;
+  if (vidN) msg += `（含 ${vidN} 个视频抽帧，模糊剔除 ${vidBlur} 帧）`;
+  if (existing) msg += `，内容相同跳过 ${existing} 张`;
+  if (renamed) msg += `，同名不同图另存 ${renamed} 张`;
+  if (skipped.length) msg += `，无效/超限 ${skipped.length} 个`;
+  toast(msg, 8000);
+  sceneImages = []; refresh();
+  input.value = '';
+}
+
+async function run(name, action, extra = {}) {
+  try {
+    const j = await api(`/api/scenes/${encodeURIComponent(name)}/run/${action}`,
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(extra)});
+    selJobId = j.id; lastLog = ''; toast('已开始：' + action); refresh();
+    return j;
+  } catch (e) { toast('启动失败：' + e.message); return null; }
+}
+
+/* 点「查看」：启动查看器并自动打开 /viewer（先同步开窗，避免被浏览器拦截弹窗） */
+async function openViewer(id) {
+  // 交给 /viewer?scene= 页面：没有查看器时它会自动启动
+  window.open('/viewer?scene=' + encodeURIComponent(id), '_blank');
+}
+
+async function stopJobId(id, label) {
+  if (!confirm(`停止「${label || '当前任务'}」？训练进度会丢失。`)) return;
+  try { await api('/api/jobs/' + id + '/stop', {method: 'POST'}); toast('已发送停止'); refresh(); }
+  catch (e) { toast('停止失败：' + e.message); }
+}
+
+async function stopJob() { return stopJobId(selJobId, '当前任务'); }
+
+async function restartContainer() {
+  if (!confirm('重启 nerfstudio 容器？正在跑的任务会被中断，重启后需要等 5~10 秒。')) return;
+  toast('正在重启容器…', 60000);
+  try { const r = await api('/api/admin/restart-nerfstudio', {method: 'POST'}); toast(r.message || '已重启'); }
+  catch (e) { toast('重启失败：' + e.message, 6000); }
+  refresh();
+}
+
+async function del(name) {
+  if (!confirm(`删除场景「${name}」的照片和训练结果？不可恢复。`)) return;
+  try { await api('/api/scenes/' + encodeURIComponent(name), {method: 'DELETE'}); toast('已删除'); backToList(); refresh(); }
+  catch (e) { toast('删除失败：' + e.message); }
+}
+
+function sceneCard(s) {
+  const c = el('div', {class: 'card scene'});
+  const state = !s.processed ? '未生成位姿' : (s.has_checkpoint ? '已训练' : '位姿已就绪');
+
+  // 封面：有照片就显示第一张缩略图，没有就显示首字占位
+  const cover = el('div', {class: 'cover'});
+  if (s.cover) {
+    const img = el('img', {loading: 'lazy', alt: s.name});
+    img.src = s.cover;
+    cover.append(img);
+  } else {
+    cover.className += ' empty';
+    const ph = el('div', {class: 'ph'});
+    ph.textContent = (s.name || '?').slice(0, 1);
+    cover.append(ph);
+  }
+  const badge = el('span', {class: 'cover-badge' + (s.has_checkpoint ? ' ok' : (s.processed ? ' warn' : ''))});
+  badge.textContent = state;
+  cover.append(badge);
+  const bDel = btn('删除', 'trash', 'danger card-x');
+  bDel.title = '删除这个场景';
+  bDel.onclick = (e) => { e.stopPropagation(); del(s.id); };
+  cover.append(bDel);
+
+  const body = el('div', {class: 'scene-body'});
+  const h = el('h3'); h.textContent = s.name;
+  const meta = el('div', {class: 'meta'});
+  meta.append(document.createTextNode('照片 '));
+  const bImg = el('b'); bImg.textContent = String(s.images); meta.append(bImg);
+  meta.append(document.createTextNode(' 张'));
+  if (s.ply) {
+    meta.append(document.createTextNode(' · 模型 '));
+    const bPly = el('b'); bPly.textContent = String(s.ply_size); meta.append(bPly);
+    meta.append(document.createTextNode(' MB'));
+  }
+  body.append(h, meta);
+  c.append(cover, body);
+  c.onclick = () => openScene(s.id);
+  return c;
+}
+
+function openScene(id) {
+  currentScene = id; sceneImages = [];
+  location.hash = 'scene=' + encodeURIComponent(id);
+  refresh();
+}
+
+function backToList() {
+  currentScene = null; sceneImages = [];
+  location.hash = '';
+  refresh();
+}
+
+const STOP_LABEL = {process: '停止生成位姿', train: '停止训练', viewer: '停止查看', export: '停止导出'};
+
+function actionBtn(s, action, label, opts = {}) {
+  const runningHere = activeJob && activeJob.status === 'running'
+    && activeJob.scene === s.id && activeJob.action === action;
+  if (runningHere) {
+    const b = btn(STOP_LABEL[action] || ('停止' + label), 'stop', 'danger');
+    b.onclick = () => stopJobId(activeJob.id, label);
+    return b;
+  }
+  const busy = !!(activeJob && activeJob.status === 'running');
+  const b = btn(label, opts.icon, opts.primary ? 'primary' : '');
+  b.disabled = busy || !!opts.disabled;
+  if (busy) b.title = `${activeJob.user || '有人'} 正在跑 ${activeJob.scene_name || activeJob.scene} · ${activeJob.action}，请等他结束`;
+  if (opts.onclick) b.onclick = opts.onclick;
+  return b;
+}
+
+function actionsRow(s) {
+  const row = el('div', {class: 'row'});
+  const up = el('input', {type: 'file', multiple: '', accept: 'image/*,video/*'});
+  up.style.display = 'none';
+  const bUp = actionBtn(s, '', '上传照片', {icon: 'upload', onclick: () => up.click(), disabled: up.disabled});
+  up.onchange = () => upload(s.id, up);
+  const bProc = actionBtn(s, 'process', '生成位姿', {icon: 'cube', onclick: () => run(s.id, 'process', processParams()), disabled: s.images === 0});
+  const TP = trainParams();
+  const resSel = el('select');
+  resSel.title = '训练清晰度：标准≈1600px · 高清≈2000px · 超清=原图（可能 OOM）';
+  resSel.style.cssText = 'background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+  [['std', '标准'], ['hd', '高清'], ['full', '超清']].forEach(([v, label]) => {
+    const o = document.createElement('option'); o.value = v; o.textContent = label;
+    if (v === (TP.quality || 'hd')) o.selected = true;
+    resSel.append(o);
+  });
+  resSel.onchange = () => saveTrainParams({...trainParams(), quality: resSel.value});
+  const bTrain = actionBtn(s, 'train', '训练', {primary: true, icon: 'bolt', onclick: () => {
+    const p = trainParams();
+    run(s.id, 'train', {
+      steps: p.steps || 30000, quality: p.quality || 'hd',
+      model: p.model || 'splatfacto', cull: p.cull !== false, scale_reg: p.scale_reg !== false,
+    });
+  }, disabled: !s.processed});
+  const bParams = btn('参数', 'gear');
+  bParams.title = '训练参数与说明';
+  bParams.style.marginLeft = 'auto';
+  bParams.onclick = () => openParams(s);
+  let bView;
+  const trainHere = activeJob && activeJob.status === 'running' && activeJob.scene === s.id && activeJob.action === 'train';
+  if (trainHere) {
+    bView = btn('查看训练中', 'eye', 'primary');
+    bView.title = '训练进程自带查看器，点这里直接打开';
+    bView.onclick = () => window.open('/viewer?scene=' + encodeURIComponent(s.id), '_blank');
+  } else {
+    // 「查看」始终是打开查看器页，不因查看器在跑就变成「停止查看」；停止请在右侧任务面板点
+    bView = btn('查看', 'eye');
+    bView.disabled = !s.has_checkpoint;
+    bView.title = s.has_checkpoint ? '打开查看器（已运行则直接显示）' : '还没有训练结果';
+    bView.onclick = () => window.open('/viewer?scene=' + encodeURIComponent(s.id), '_blank');
+  }
+  const bExp = actionBtn(s, 'export', '导出 ply', {icon: 'download', onclick: () => run(s.id, 'export'), disabled: !s.has_checkpoint});
+  let dl;
+  if (s.ply) {
+    dl = el('a', {href: '/outputs/' + s.ply, target: '_blank'});
+    dl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;text-decoration:none';
+    dl.innerHTML = svgIcon('download', 14) + '<span></span>';
+    dl.querySelector('span').textContent = '下载 ply';
+  } else { dl = el('span'); }
+  // 有 WebGPU 用 3.x，没有就自动退回 WebGL 版 2.x
+  const hasWebGPU = ('gpu' in navigator);
+  const ssBase = hasWebGPU ? (ASSET_OK.supersplat ? '/supersplat/' : null)
+               : (ASSET_OK.supersplat2 ? '/supersplat2/' : (ASSET_OK.supersplat ? '/supersplat/' : null));
+  const ss = (s.ply && ssBase) ? btn('SuperSplat 编辑', 'magic') : el('span');
+  if (s.ply && ssBase) {
+    if (!hasWebGPU) ss.title = '当前浏览器没有 WebGPU，已自动使用 WebGL 版 SuperSplat';
+    ss.onclick = () => {
+      // 走包装页：显示加载进度、超时提示，并说明用的是 3.x 还是 2.x
+      window.open(`/editor?base=${encodeURIComponent(ssBase)}&scene=${encodeURIComponent(s.id)}`, '_blank');
+    };
+  }
+  // 场景删除只在卡片上提供（卡片右上角），详情页不放，避免误删
+  row.append(up, bUp, bProc, bTrain, resSel, bView, bExp, dl, ss, bParams);
+  return row;
+}
+
+async function renderDetail(s) {
+  $('#dName').textContent = s.name;
+  const state = !s.processed ? '未生成位姿' : (s.has_checkpoint ? '已训练' : '位姿已就绪');
+  $('#dMeta').textContent = `${s.images} 张照片 · ${state}${s.ply ? ' · 模型 ' + s.ply_size + ' MB' : ''}`;
+  const acts = $('#dActions'); acts.innerHTML = ''; acts.append(actionsRow(s));
+
+  if (!sceneImages.length) {
+    try { sceneImages = (await api(`/api/scenes/${encodeURIComponent(s.id)}/images`)).images || []; }
+    catch (e) { sceneImages = []; }
+  }
+  $('#dCount').textContent = `${sceneImages.length} 张`;
+  const box = $('#thumbs'); box.innerHTML = '';
+  $('#dEmpty').style.display = sceneImages.length ? 'none' : 'block';
+  sceneImages.forEach((im, i) => {
+    const t = el('div', {class: 'thumb'});
+    t.title = im.name;
+    const img = el('img', {loading: 'lazy', src: im.thumb || im.url});
+    img.alt = im.name;
+    const fn = el('div', {class: 'fn'});
+    fn.textContent = im.name;
+    t.append(img, fn);
+    t.onclick = () => openLightbox(i);
+    const x = el('button', {class: 'thumb-x', title: '删除这张照片'});
+    x.innerHTML = svgIcon('trash', 13);
+    x.onclick = (e) => { e.stopPropagation(); delImage(s.name, im.name); };
+    t.append(x);
+    box.append(t);
+  });
+}
+
+let _pendingConflict = null;
+
+function askConflict(scene, token, names) {
+  return new Promise((resolve) => {
+    _pendingConflict = {scene, token, resolve};
+    $('#cfList').textContent = names.slice(0, 8).join('、') + (names.length > 8 ? ` 等 ${names.length} 个` : '');
+    $('#conflictModal').style.display = 'flex';
+  });
+}
+
+async function resolveConflict(action) {
+  const c = _pendingConflict;
+  if (!c) return;
+  _pendingConflict = null;
+  $('#conflictModal').style.display = 'none';
+  try {
+    const r = await api(`/api/scenes/${encodeURIComponent(c.scene)}/conflicts/resolve`,
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({token: c.token, action})});
+    toast(`处理完成：覆盖 ${r.overwritten}，另存 ${r.renamed}，跳过 ${r.skipped}`);
+    sceneImages = []; refresh();
+    c.resolve(r);
+  } catch (e) {
+    toast('处理失败：' + e.message);
+    c.resolve({overwritten: 0, renamed: 0, skipped: 0});
+  }
+}
+
+async function delImage(scene, fname) {
+  if (!confirm(`删除照片「${fname}」？`)) return;
+  try {
+    const r = await api(`/api/scenes/${encodeURIComponent(scene)}/images/${encodeURIComponent(fname)}`, {method: 'DELETE'});
+    toast(r.processed ? `已删除，剩 ${r.images} 张；已生成过位姿，需要重新「生成位姿」再训练` : `已删除，剩 ${r.images} 张`);
+    sceneImages = []; refresh();
+  } catch (e) { toast('删除失败：' + e.message); }
+}
+
+/* ---------- 灯箱 ---------- */
+function openLightbox(i) {
+  if (!sceneImages.length) return;
+  lbIndex = i;
+  const im = sceneImages[lbIndex];
+  $('#lbImg').src = im.url; $('#lbName').textContent = `${im.name}  (${lbIndex + 1}/${sceneImages.length})`;
+  $('#lightbox').style.display = 'flex';
+}
+function closeLightbox() { $('#lightbox').style.display = 'none'; $('#lbImg').src = ''; }
+function lbStep(d) {
+  if (!sceneImages.length) return;
+  lbIndex = (lbIndex + d + sceneImages.length) % sceneImages.length;
+  openLightbox(lbIndex);
+}
+$('#lbPrev').onclick = e => { e.stopPropagation(); lbStep(-1); };
+$('#lbNext').onclick = e => { e.stopPropagation(); lbStep(1); };
+$('#lightbox').onclick = e => { if (e.target.id === 'lightbox') closeLightbox(); };
+document.addEventListener('keydown', e => {
+  if ($('#lightbox').style.display !== 'flex') return;
+  if (e.key === 'Escape') closeLightbox();
+  if (e.key === 'ArrowLeft') lbStep(-1);
+  if (e.key === 'ArrowRight') lbStep(1);
+});
+
+/* ---------- 右侧日志栏 ---------- */
+function jobLabel(j) {
+  const t = j.started ? new Date(j.started * 1000).toLocaleTimeString() : '';
+  const mark = {running: '●', failed: '✕', succeeded: '✓'}[j.status] || '';
+  return `${mark} ${t} ${j.scene_name || j.scene} · ${j.action}${j.user ? ' · ' + j.user : ''}`;
+}
+
+function renderJobSelect() {
+  const sel = $('#jobSel');
+  sel.innerHTML = '';
+  if (!jobs.length) { sel.append(el('option', {value: ''}, '（暂无任务）')); return; }
+  for (const j of jobs) {
+    const o = new Option(jobLabel(j), j.id);   // Option 构造器按纯文本处理，不解析 HTML
+    if (j.id === selJobId) o.selected = true;
+    sel.append(o);
+  }
+}
+
+async function renderProgress(j) {
+  const bar = $('#progBar'), pctEl = $('#progPct'), stageEl = $('#progStage'), stateEl = $('#progState');
+  if (!j) {
+    bar.style.width = '0%'; bar.className = ''; pctEl.textContent = '—';
+    stageEl.textContent = '（暂无任务）'; stateEl.textContent = ''; return;
+  }
+  $('#progName').textContent = `${j.action === 'train' ? '训练进度' : j.action === 'process' ? '位姿进度' : '任务进度'} · ${j.scene}`;
+  try {
+    const p = await (await fetch(`/api/jobs/${j.id}/progress`)).json();
+    let pct = p.percent == null ? 0 : p.percent;
+    if (p.status === 'succeeded') pct = 100;
+    bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    bar.className = p.status === 'failed' ? 'fail' : (p.status === 'stopped' ? 'stop' : '');
+    pctEl.textContent = (p.percent == null ? (p.status === 'succeeded' ? '100' : '—') : pct.toFixed(1)) + '%';
+    stageEl.textContent = p.stage || '';
+    stateEl.textContent = {running: '进行中…', succeeded: '✅ 已完成', failed: '❌ 失败', stopped: '⏹ 已停止'}[p.status] || p.status;
+    stateEl.style.color = p.status === 'succeeded' ? 'var(--ok)' : p.status === 'failed' ? 'var(--err)' : '';
+  } catch (e) { stageEl.textContent = '进度读取失败'; }
+}
+
+async function renderJob() {
+  if (logMode === 'docker') {
+    $('#jobSel').style.display = 'none';
+    $('#stopBtn').style.display = 'none';
+    $('#jobStatus').textContent = 'docker'; $('#jobStatus').className = 'status';
+    $('#jobMeta').textContent = '容器 nerfstudio 的 docker logs（最近 300 行）';
+    return renderDockerLog();
+  }
+  $('#jobSel').style.display = '';
+  $('#stopBtn').style.display = '';
+  const j = jobs.find(x => x.id === selJobId) || jobs[0];
+  if (!j) {
+    $('#jobStatus').textContent = '-'; $('#jobStatus').className = 'status';
+    $('#jobMeta').textContent = '（暂无任务）';
+    $('#jobLog').textContent = '（暂无任务）';
+    $('#stopBtn').disabled = true;
+    $('#followHint').textContent = '';
+    $('#viewerLink').style.display = 'none';
+    renderProgress(null);
+    return;
+  }
+  selJobId = j.id;
+  const stx = $('#jobStatus');
+  stx.textContent = j.status; stx.className = 'status ' + j.status;
+  $('#jobMeta').textContent = `${j.scene} · ${j.action}` + (j.started ? ' · ' + new Date(j.started * 1000).toLocaleTimeString() : '');
+  $('#stopBtn').disabled = j.status !== 'running';
+  $('#viewerLink').style.display = (j.status === 'running' && (j.action === 'train' || j.action === 'viewer')) ? 'inline-flex' : 'none';
+  renderProgress(j);
+  const pre = $('#jobLog');
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  try {
+    const log = await (await fetch(`/api/jobs/${j.id}/log?tail=300`)).text();
+    if (log !== lastLog) { pre.textContent = log || '（暂无输出）'; lastLog = log; }
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+    $('#followHint').textContent = atBottom ? '自动跟随最新输出' : '已暂停跟随（滚到底部恢复）';
+  } catch {}
+}
+
+$('#jobSel').onchange = (e) => { selJobId = e.target.value || null; lastLog = ''; renderJob(); };
+
+function setLogMode(m) {
+  logMode = m; lastLog = '';
+  $('#tabJob').classList.toggle('on', m === 'job');
+  $('#tabDocker').classList.toggle('on', m === 'docker');
+  renderJob();
+}
+
+async function renderDockerLog() {
+  const pre = $('#jobLog');
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  try {
+    const log = await (await fetch('/api/container-log?tail=300')).text();
+    if (log !== lastLog) { pre.textContent = log || '（容器暂无输出）'; lastLog = log; }
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+    $('#followHint').textContent = atBottom ? '自动跟随最新输出' : '已暂停跟随（滚到底部恢复）';
+  } catch (e) { pre.textContent = '读取容器日志失败：' + e.message; }
+}
+
+/* ---------- 主刷新 ---------- */
+async function refresh() {
+  let st;
+  try { st = await api('/api/state'); } catch (e) { toast('状态读取失败：' + e.message); return; }
+  jobs = st.jobs || [];
+  activeJob = st.current || null;
+  ASSET_OK.supersplat = !!st.supersplat;
+  ASSET_OK.supersplat2 = !!st.supersplat2;
+  if (!selJobId && st.current) selJobId = st.current.id;
+  renderJobSelect();
+
+  const busy = activeJob && activeJob.status === 'running';
+  const bc = $('#busyCard');
+  if (busy) {
+    bc.style.display = 'block';
+    $('#busyWho').textContent = activeJob.user || '有人';
+    $('#busyWhat').textContent = `${({process:'生成位姿',train:'训练',viewer:'查看',export:'导出'})[activeJob.action] || activeJob.action}（${activeJob.scene_name || activeJob.scene}）`;
+  } else {
+    bc.style.display = 'none';
+  }
+
+  const ctr = $('#ctr');
+  const badGpu = st.container_running && st.gpu_ok === false;
+  ctr.textContent = !st.container_running ? '容器未运行' : (badGpu ? '容器无 GPU（点重启容器）' : '容器运行中');
+  ctr.className = 'tag ' + (!st.container_running || badGpu ? 'off' : 'on');
+  ctr.title = badGpu ? '容器内 nvidia-smi 失败，训练/查看会报 CUDA 错误，点右上角「重启容器」' : '';
+
+  if (!currentScene && location.hash.startsWith('#scene=')) currentScene = decodeURIComponent(location.hash.slice(7));
+  const s = st.scenes.find(x => x.id === currentScene);
+  if (currentScene && s) {
+    $('#listView').style.display = 'none';
+    $('#detailView').style.display = 'block';
+    renderDetail(s);
+  } else {
+    $('#detailView').style.display = 'none';
+    $('#listView').style.display = 'block';
+    const box = $('#scenes'); box.innerHTML = '';
+    if (!st.scenes.length) box.append(el('div', {class: 'hint'}, '还没有场景，先在上方新建一个。'));
+    for (const sc of st.scenes) box.append(sceneCard(sc));
+  }
+  renderJob();
+}
+
+decorateStatic();
+refresh();
+whoami();
+setInterval(refresh, 4000);
+setInterval(() => { if (selJobId) renderJob(); }, 2500);
+</script>
+</body>
+</html>

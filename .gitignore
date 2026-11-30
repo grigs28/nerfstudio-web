@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+sso.env
+*.bak
+.DS_Store

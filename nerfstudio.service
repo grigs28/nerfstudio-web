@@ -1,0 +1,34 @@
+[Unit]
+StartLimitIntervalSec=600
+StartLimitBurst=10
+Description=Nerfstudio Splatfacto 3DGS (GPU0 only, viewer port 7007)
+Documentation=https://docs.nerf.studio/
+After=network-online.target docker.service local-fs.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=-/bin/sh -c "for i in $(seq 1 30); do nvidia-smi -L >/dev/null 2>&1 && exit 0; sleep 2; done; exit 0"
+ExecStart=/usr/bin/docker run --rm --name nerfstudio \
+  --gpus '"device=2"' \
+  --shm-size=12gb \
+  -p 7007:7007 \
+  -v /opt/nerfstudio/data:/workspace/data \
+  -v /opt/nerfstudio/outputs:/workspace/outputs \
+  -v /opt/nerfstudio/cache:/home/user/.cache \
+  -v /opt/nerfstudio/src:/home/user/nerfstudio \
+  -v /opt/nerfstudio/watchdog.sh:/opt/watchdog.sh:ro \
+  -e TORCH_CUDA_ARCH_LIST=8.6 \
+  -w /workspace \
+  dromni/nerfstudio:1.1.5 sh /opt/watchdog.sh
+ExecStop=/usr/bin/docker stop -t 30 nerfstudio
+TimeoutStartSec=0
+TimeoutStopSec=90
+Restart=always
+RestartSec=15
+SuccessExitStatus=0 130 137 143
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Nerfstudio 简易管理台 (web 7010 → 上传/位姿/训练/导出)
+After=network-online.target docker.service nerfstudio.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/nerfstudio-web
+EnvironmentFile=/opt/nerfstudio-web/sso.env
+Environment=TLS=0
+Environment=TLS_CERT=/etc/nerfstudio-web/tls/ca.crt
+ExecStart=/opt/conda3/bin/python3 -m uvicorn app:app --host 0.0.0.0 --port 7010 --log-level warning
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
