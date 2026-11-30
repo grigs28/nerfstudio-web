@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.1.6"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -635,10 +635,29 @@ def validate_scene_params(payload) -> dict:
             raise HTTPException(400, "blur 必须是数字")
         if not (0 <= blur <= 1000):
             raise HTTPException(400, "blur 需在 0~1000 之间")
+        try:
+            interval = float(pr.get("interval", 0.35))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "interval 必须是数字")
+        if not (0.1 <= interval <= 5):
+            raise HTTPException(400, "interval 需在 0.1~5 秒之间")
+        try:
+            min_frames = int(pr.get("min_frames", 60))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "min_frames 必须是整数")
+        if not (10 <= min_frames <= 500):
+            raise HTTPException(400, "min_frames 需在 10~500 之间")
+        try:
+            max_frames = int(pr.get("max_frames", 400))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "max_frames 必须是整数")
+        if not (10 <= max_frames <= 2000) or max_frames < min_frames:
+            raise HTTPException(400, "max_frames 需在 10~2000 且不小于 min_frames")
         out["process"] = {
             "match": match, "camera": camera,
             "refine": bool(pr.get("refine", True)),
             "crop": crop, "downscales": downscales, "blur": blur,
+            "interval": interval, "min_frames": min_frames, "max_frames": max_frames,
         }
     return out
 
@@ -1148,7 +1167,7 @@ def scene_images(name: str):
 
 @app.delete("/api/scenes/{name}/images")
 def delete_all_images(name: str, request: Request):
-    """删除该场景全部用户照片（缩略图、哈希一并清理；位姿/训练结果不动）"""
+    """删除该场景全部照片与源视频（缩略图、哈希一并清理；位姿/训练结果不动）"""
     ensure_admin(request)
     if not NAME_RE.match(name):
         raise HTTPException(400, "非法名字")
@@ -1162,8 +1181,19 @@ def delete_all_images(name: str, request: Request):
             (thumbs_dir(name) / (p.stem + ".jpg")).unlink(missing_ok=True)
         except OSError:
             pass
+    videos = 0
+    vdir = scene_dir(name) / "videos"
+    if vdir.is_dir():
+        for p in vdir.iterdir():
+            if p.is_file():
+                try:
+                    p.unlink()
+                    videos += 1
+                except OSError:
+                    pass
     save_hashes(name, {})
-    return {"ok": True, "deleted": deleted, "images": len(list_images(name)),
+    return {"ok": True, "deleted": deleted, "videos": videos,
+            "images": len(list_images(name)),
             "processed": (scene_dir(name) / "transforms.json").exists()}
 
 
@@ -1256,14 +1286,21 @@ def _ingest_set(token: str, **kw) -> None:
         p["ts"] = now
 
 
-def _ingest_video(sid: str, src: Path, blur_thresh: float, token: str = ""):
+def _ingest_video(sid: str, src: Path, cfg: dict, token: str = ""):
     """抽帧到独立临时目录，过滤后按唯一名移入 upload/，最后删除临时目录。
 
-    帧数按时间间隔自适应：理想每 FRAME_INTERVAL 秒一帧，夹在 FRAME_MIN~FRAME_MAX，
+    帧数按时间间隔自适应（interval/min_frames/max_frames 来自场景参数），
     采样帧率不超过 FPS_MAX。短视频不再被拒绝。
     """
     up = scene_dir(sid) / "upload"
     up.mkdir(parents=True, exist_ok=True)
+    try:
+        interval = float(cfg.get("interval", FRAME_INTERVAL))
+        fmin = int(cfg.get("min_frames", FRAME_MIN))
+        fmax = int(cfg.get("max_frames", FRAME_MAX))
+        blur_thresh = float(cfg.get("blur", 100))
+    except (TypeError, ValueError):
+        interval, fmin, fmax, blur_thresh = FRAME_INTERVAL, FRAME_MIN, FRAME_MAX, 100.0
     _ingest_set(token, stage="读取视频信息", name=src.name, pct=1, done=0, total=0)
     try:
         _, dur = _ffprobe_info(to_container(src))
@@ -1273,7 +1310,7 @@ def _ingest_video(sid: str, src: Path, blur_thresh: float, token: str = ""):
     if dur <= 0.1:
         _ingest_set(token, stage="失败", name=src.name, pct=0, error="视频时长无效")
         return {"name": src.name, "error": "视频时长无效"}
-    frames_target = int(round(max(FRAME_MIN, min(FRAME_MAX, dur / FRAME_INTERVAL))))
+    frames_target = int(round(max(fmin, min(fmax, dur / interval))))
     fps = frames_target / dur
     if fps > FPS_MAX:                 # 短视频：帧率封顶，实际帧数相应减少
         fps = FPS_MAX
@@ -1375,12 +1412,22 @@ def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Fo
     conflicts = []
     skipped = []
     videos = []
-    # 模糊阈值跟随场景参数（生成位姿 → 模糊剔除阈值），默认 100
+    # 抽帧参数跟随场景（上传前弹窗里可调），默认 0.35s/帧、60~400 帧、模糊阈值 100
+    proc_cfg = read_scene_params(name).get("process") or {}
     try:
-        blur_thresh = float((read_scene_params(name).get("process") or {}).get("blur", 100))
+        frame_cfg = {
+            "interval": float(proc_cfg.get("interval", FRAME_INTERVAL)),
+            "min_frames": int(proc_cfg.get("min_frames", FRAME_MIN)),
+            "max_frames": int(proc_cfg.get("max_frames", FRAME_MAX)),
+            "blur": float(proc_cfg.get("blur", 100)),
+        }
     except (TypeError, ValueError):
-        blur_thresh = 100.0
-    blur_thresh = max(0.0, min(1000.0, blur_thresh))
+        frame_cfg = {"interval": FRAME_INTERVAL, "min_frames": FRAME_MIN,
+                     "max_frames": FRAME_MAX, "blur": 100.0}
+    frame_cfg["interval"] = max(0.1, min(5.0, frame_cfg["interval"]))
+    frame_cfg["min_frames"] = max(10, min(500, frame_cfg["min_frames"]))
+    frame_cfg["max_frames"] = max(frame_cfg["min_frames"], min(2000, frame_cfg["max_frames"]))
+    frame_cfg["blur"] = max(0.0, min(1000.0, frame_cfg["blur"]))
     for f in files:
         fn = safe_filename(f.filename or "")
         ext = Path(fn).suffix.lower()
@@ -1398,7 +1445,7 @@ def upload(name: str, files: List[UploadFile] = File(...), on_conflict: str = Fo
                     out.write(chunk)
             try: os.chown(dstv, 1000, 1000)
             except PermissionError: pass
-            res = _ingest_video(name, dstv, blur_thresh, token=ingest_token)
+            res = _ingest_video(name, dstv, frame_cfg, token=ingest_token)
             videos.append(res)
             saved += int(res.get("kept") or 0)
             total += size

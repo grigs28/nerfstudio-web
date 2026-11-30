@@ -581,9 +581,131 @@ async function pollIngest(tok) {
   } catch (e) { /* 轮询失败忽略 */ }
 }
 
+/* ---------- 视频抽帧设置弹窗（上传视频前） ---------- */
+function videoDuration(file) {
+  return new Promise(resolve => {
+    try {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      const url = URL.createObjectURL(file);
+      let done = false;
+      const finish = d => { if (done) return; done = true; URL.revokeObjectURL(url); resolve(d || 0); };
+      v.onloadedmetadata = () => finish(v.duration);
+      v.onerror = () => finish(0);
+      setTimeout(() => finish(0), 4000);
+      v.src = url;
+    } catch (e) { resolve(0); }
+  });
+}
+
+function calcFrames(dur, interval, fmin, fmax) {
+  if (!(dur > 0)) return fmin;
+  let n = Math.round(Math.max(fmin, Math.min(fmax, dur / interval)));
+  if (n / dur > 30) n = Math.max(1, Math.round(30 * dur));   // 帧率上限 30
+  return n;
+}
+
+async function videoFrameDialog(name, files) {
+  const vids = files.filter(f => /\.(mp4|mov|mkv|avi|m4v)$/i.test(f.name));
+  if (!vids.length) return true;
+  const durs = await Promise.all(vids.map(videoDuration));
+  let proc = {};
+  try { proc = ((await api(`/api/scenes/${encodeURIComponent(name)}/params`)).params || {}).process || {}; } catch (e) {}
+  const defInt = proc.interval == null ? 0.35 : proc.interval;
+  const defMin = proc.min_frames == null ? 60 : proc.min_frames;
+  const defMax = proc.max_frames == null ? 400 : proc.max_frames;
+  const defBlur = proc.blur == null ? 100 : proc.blur;
+
+  return new Promise(resolve => {
+    const mask = el('div');
+    mask.style.cssText = 'position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:80';
+    const card = el('div', {class: 'card'});
+    card.style.cssText = 'width:min(560px,94vw);max-height:88vh;overflow:auto;margin:0';
+
+    const head = el('div');
+    head.innerHTML = '<b style="font-size:16px">视频抽帧设置</b>';
+    const sub = el('div', {class: 'hint'});
+    sub.textContent = '按视频时长自动推荐；可调整，参数会保存到当前场景。';
+    sub.style.margin = '4px 0 12px';
+
+    const mkNum = (val, min, max, step) => {
+      const i = el('input', {type: 'number', min: String(min), max: String(max), step: String(step)});
+      i.value = val;
+      i.style.cssText = 'width:110px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 9px;font:inherit';
+      return i;
+    };
+    const intIn = mkNum(defInt, 0.1, 5, 0.05);
+    const minIn = mkNum(defMin, 10, 500, 10);
+    const maxIn = mkNum(defMax, 10, 2000, 50);
+    const blurIn = mkNum(defBlur, 0, 1000, 10);
+
+    const list = el('div', {class: 'hint'});
+    list.style.cssText = 'margin-bottom:10px;line-height:1.9';
+    const est = el('div', {class: 'hint'});
+    est.style.cssText = 'margin-top:10px;color:var(--fg)';
+
+    const field = (label, ctl, desc) => {
+      const d = el('div'); d.style.margin = '10px 0';
+      const l = el('div'); l.textContent = label; l.style.cssText = 'font-weight:600;margin-bottom:5px';
+      const h = el('div', {class: 'hint'}); h.textContent = desc; h.style.marginTop = '5px';
+      d.append(l, ctl, h); return d;
+    };
+
+    const refresh = () => {
+      const interval = Math.max(0.1, Math.min(5, parseFloat(intIn.value || '0.35')));
+      const fmin = Math.max(10, Math.min(500, parseInt(minIn.value || '60', 10)));
+      const fmax = Math.max(fmin, Math.min(2000, parseInt(maxIn.value || '400', 10)));
+      let total = 0;
+      list.innerHTML = '';
+      vids.forEach((v, i) => {
+        const dur = durs[i];
+        const n = calcFrames(dur, interval, fmin, fmax);
+        total += n;
+        const row = el('div');
+        row.textContent = `${v.name} · ${dur > 0 ? dur.toFixed(1) + ' 秒' : '时长未知'} → ${n} 帧`;
+        list.append(row);
+      });
+      est.textContent = `预计共抽 ${total} 帧（${vids.length} 个视频）`;
+    };
+    [intIn, minIn, maxIn].forEach(x => x.oninput = refresh);
+
+    const save = btn('开始上传', 'upload', 'primary');
+    const cancel = btn('取消', 'close');
+    save.onclick = async () => {
+      const interval = Math.max(0.1, Math.min(5, parseFloat(intIn.value || '0.35')));
+      const fmin = Math.max(10, Math.min(500, parseInt(minIn.value || '60', 10)));
+      const fmax = Math.max(fmin, Math.min(2000, parseInt(maxIn.value || '400', 10)));
+      const blur = Math.max(0, Math.min(1000, parseInt(blurIn.value || '100', 10)));
+      try {
+        await api(`/api/scenes/${encodeURIComponent(name)}/params`, {
+          method: 'PUT', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({process: {...proc, interval, min_frames: fmin, max_frames: fmax, blur}}),
+        });
+      } catch (e) { toast('保存抽帧参数失败：' + e.message); return; }
+      mask.remove(); resolve(true);
+    };
+    cancel.onclick = () => { mask.remove(); resolve(false); };
+    mask.onclick = (e) => { if (e.target === mask) { mask.remove(); resolve(false); } };
+
+    const foot = el('div', {class: 'row'});
+    foot.style.marginTop = '14px';
+    foot.append(save, cancel);
+    card.append(head, sub, list,
+      field('采样间隔（秒/帧）', intIn, '默认 0.35 秒一帧；画面变化快可调小，慢可调大'),
+      field('最少 / 最多帧数', (() => { const r = el('div', {class: 'row'}); r.append(minIn, maxIn); return r; })(),
+        '短视频至少抽「最少帧数」，长视频不超过「最多帧数」；上限还受 30fps 限制'),
+      field('模糊剔除阈值', blurIn, '拉普拉斯方差低于此值判为模糊并丢弃；默认 100，夜景/低对比可降到 50'),
+      est, foot);
+    refresh();
+    mask.append(card);
+    document.body.append(mask);
+  });
+}
+
 async function upload(name, input) {
   const files = Array.from(input.files || []);
   if (!files.length) return;
+  if (!(await videoFrameDialog(name, files))) { input.value = ''; return; }
   // 分批：每批最多 20 张或 150MB，避免一次请求过大
   const batches = [];
   let cur = [], curSize = 0;
@@ -876,10 +998,12 @@ async function resolveConflict(action) {
 
 async function delAllImages() {
   if (!currentScene) return;
-  if (!confirm('删除这个场景的全部照片？缩略图和判重记录也会清空。位姿与训练结果不会删除，但需要重新上传照片并重新生成位姿。')) return;
+  if (!confirm('删除这个场景的全部照片和源视频？缩略图和判重记录也会清空。位姿与训练结果不会删除，但需要重新上传素材并重新生成位姿。')) return;
   try {
     const r = await api('/api/scenes/' + encodeURIComponent(currentScene) + '/images', {method: 'DELETE'});
-    toast(r.processed ? `已删除 ${r.deleted} 张照片；位姿已过期，请重新生成位姿` : `已删除 ${r.deleted} 张照片`, 8000);
+    const extra = r.videos ? `、${r.videos} 个视频` : '';
+    toast(r.processed ? `已删除 ${r.deleted} 张照片${extra}；位姿已过期，请重新生成位姿`
+                      : `已删除 ${r.deleted} 张照片${extra}`, 8000);
     sceneImages = []; refresh();
   } catch (e) { toast('删除失败：' + e.message); }
 }

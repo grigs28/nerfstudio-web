@@ -41,14 +41,14 @@ A single FastAPI file plus one static HTML page, meant for a trusted LAN.
 
 ### Features
 
-- Photo and video upload (chunked; **no video size cap** beyond free disk). Frames are sampled adaptively (~0.35 s apart, clamped to 60–400 frames, ≤30 fps) with a live progress bar and a per-scene blur threshold.
+- Photo and video upload (chunked; **no video size cap** beyond free disk). Before a video uploads, a dialog shows recommended frame-sampling settings (0.35 s/frame, 60–400 frames, ≤30 fps, blur threshold) which you can adjust; values are saved per scene. Extraction runs with a live progress bar.
 - Duplicate detection by name + sha256; same name / different content asks before overwriting.
 - Background jobs via `docker exec -d` + `.exit` sentinel; survives console restarts.
 - One GPU job at a time, globally; other users see who is running what.
 - Pose and training parameters are stored **per scene** on the server (`data/<scene>/params.json`), so every user and browser sees the same settings.
 - Pose parameters: matching method, camera type, intrinsic refinement, crop, downscale levels.
 - Training presets (fast / standard / HD / high quality / ultra) with per-field overrides.
-- Per-scene thumbnails, single photo deletion, bulk photo deletion, scene deletion (removes all files).
+- Per-scene thumbnails, single photo deletion, bulk photo deletion (also removes source videos), scene deletion (removes all files).
 - Live job log, progress bar, embedded Viser viewer link.
 - Built-in SuperSplat: 3.x (WebGPU) when available, 2.x (WebGL) otherwise.
 
@@ -187,14 +187,14 @@ curl -s http://127.0.0.1:7010/api/state   # requires a session
 
 ### 功能
 
-- 照片与视频上传（分块，**视频大小不限**，只受磁盘限制）。抽帧按时间间隔自适应（约每 0.35 秒一帧，60~400 帧，≤30fps），有实时进度条；模糊剔除阈值可按场景配置。
+- 照片与视频上传（分块，**视频大小不限**，只受磁盘限制）。上传视频前会弹出抽帧设置（推荐 0.35 秒/帧、60~400 帧、≤30fps、模糊阈值），可调整并保存到场景；抽帧有实时进度条。
 - 同名 + sha256 判重；同名不同内容弹窗选择覆盖 / 另存 / 跳过。
 - 后台任务（`docker exec -d` + `.exit` 哨兵），管理台重启不丢任务。
 - 同一时间全局只跑一个 GPU 任务，其他人能看到谁在跑什么。
 - 位姿与训练参数**跟随场景保存**（服务端 `data/<场景>/params.json`），换浏览器、换人打开都是同一份。
 - 位姿参数：匹配方式、相机类型、内参优化、边缘裁剪、降采样层数。
 - 训练一键预设（极速 / 标准 / 高清 / 高质量 / 超清），每项都可再改。
-- 场景封面缩略图、单张删除、一键全部删除照片、场景删除（清理全部文件）。
+- 场景封面缩略图、单张删除、一键全部删除照片（同时删除源视频）、场景删除（清理全部文件）。
 - 实时任务日志、进度条、查看器入口。
 - 内置 SuperSplat：有 WebGPU 用 3.x，否则自动退回 2.x（WebGL）。
 
