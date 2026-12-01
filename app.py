@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.25"
+APP_VERSION = "1.1.26"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -707,6 +707,7 @@ def scene_info(name: str):
         "config": to_container(cfg) if cfg else None,
         "ply": str(ply.relative_to(OUT)) if ply else None,
         "ply_size": (ply.stat().st_size // 1024 // 1024) if ply else None,
+        "ply_mtime": int(ply.stat().st_mtime) if ply else None,
     }
 
 
@@ -834,6 +835,7 @@ function safePly(v) {
 }
 const PREPLY = '';   // 由服务端按 ?scene= 注入
 const ply = safePly(q.get('ply') || PREPLY || '');
+const PLY_VER = q.get('v') || '';
 const f = document.getElementById('f');
 const pill = document.getElementById('pill');
 const logBox = document.getElementById('log');
@@ -852,7 +854,7 @@ if (!ply) {
   pill.innerHTML = '<b>缺少或非法的模型路径</b>，请回管理台重新点「SuperSplat 编辑」';
 } else {
   const name = ply.split('/').pop() || 'splat.ply';
-  const srcUrl = '/outputs/' + ply;
+  const srcUrl = '/outputs/' + ply + (PLY_VER ? '?v=' + encodeURIComponent(PLY_VER) : '');
   const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
   const loadUrl = new URL(base, location.origin);
   loadUrl.searchParams.set('filename', name);

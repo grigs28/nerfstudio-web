@@ -986,7 +986,8 @@ function actionsRow(s) {
   let dl;
   if (s.ply) {
     const fname = (s.ply.split('/').pop() || 'model.ply');
-    dl = el('a', {href: '/outputs/' + s.ply, download: fname});
+    const ver = s.ply_mtime ? '?v=' + s.ply_mtime : '';
+    dl = el('a', {href: '/outputs/' + s.ply + ver, download: fname});
     dl.title = '下载 ' + fname;
     dl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;text-decoration:none';
     dl.innerHTML = svgIcon('download', 14) + '<span></span>';
@@ -1001,7 +1002,7 @@ function actionsRow(s) {
     if (!hasWebGPU) ss.title = '当前浏览器没有 WebGPU，已自动使用 WebGL 版 SuperSplat';
     ss.onclick = () => {
       // 走包装页：显示加载进度、超时提示，并说明用的是 3.x 还是 2.x
-      window.open(`/editor?base=${encodeURIComponent(ssBase)}&scene=${encodeURIComponent(s.id)}`, '_blank');
+      window.open(`/editor?base=${encodeURIComponent(ssBase)}&scene=${encodeURIComponent(s.id)}${s.ply_mtime ? '&v=' + s.ply_mtime : ''}`, '_blank');
     };
   }
   // 场景删除只在卡片上提供（卡片右上角），详情页不放，避免误删
