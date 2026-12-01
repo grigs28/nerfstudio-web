@@ -1139,7 +1139,8 @@ async function renderProgress(j) {
     bar.style.width = '0%'; bar.className = ''; pctEl.textContent = '—';
     stageEl.textContent = '（暂无任务）'; stateEl.textContent = ''; return;
   }
-  $('#progName').textContent = `${j.action === 'train' ? '训练进度' : j.action === 'process' ? '位姿进度' : '任务进度'} · ${j.scene}`;
+  const ACT_NAME = {train: '训练进度', process: '位姿进度', export: '导出 ply 进度', viewer: '查看器状态'};
+  $('#progName').textContent = `${ACT_NAME[j.action] || '任务进度'} · ${j.scene}`;
   try {
     const p = await (await fetch(`/api/jobs/${j.id}/progress`)).json();
     let pct = p.percent == null ? 0 : p.percent;

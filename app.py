@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.24"
+APP_VERSION = "1.1.25"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2142,6 +2142,15 @@ def job_progress(jid: str):
                 stage = f"缓存 / 去畸变图像（CPU，已运行 {mm} 分 {ss} 秒）"
             else:
                 pct, stage = 2.0, "加载模型 / 初始化"
+    elif action == "export":
+        if "Writing" in txt or "writing" in txt or "Exporting" in txt:
+            pct, stage = 80.0, "写入 ply 文件"
+        elif "Done loading checkpoint" in txt:
+            pct, stage = 55.0, "已加载权重，准备导出"
+        elif "Loading latest checkpoint" in txt or txt:
+            pct, stage = 20.0, "加载模型权重"
+        else:
+            pct, stage = 5.0, "准备中"
     elif action == "process":
         phases = [("Copying images", 2.0, 10.0, "复制照片"),
                   ("Extracting features", 10.0, 22.0, "特征提取"),
