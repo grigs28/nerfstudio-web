@@ -985,7 +985,9 @@ function actionsRow(s) {
   const bExp = actionBtn(s, 'export', '导出 ply', {icon: 'download', onclick: () => run(s.id, 'export'), disabled: !s.has_checkpoint});
   let dl;
   if (s.ply) {
-    dl = el('a', {href: '/outputs/' + s.ply, target: '_blank'});
+    const fname = (s.ply.split('/').pop() || 'model.ply');
+    dl = el('a', {href: '/outputs/' + s.ply, download: fname});
+    dl.title = '下载 ' + fname;
     dl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;text-decoration:none';
     dl.innerHTML = svgIcon('download', 14) + '<span></span>';
     dl.querySelector('span').textContent = '下载 ply';
