@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.28"
+APP_VERSION = "1.1.29"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1914,8 +1914,9 @@ def _start_detached(job, inner: str, log_path: Path, exit_path: Path):
     sh = (f"{inner} > {shlex.quote(to_container(log_path))} 2>&1; "
           f"echo $? > {shlex.quote(to_container(exit_path))}")
     job["status"] = "running"
+    gpu = read_settings().get("gpu", 2)   # 设置里选的 GPU（默认 2）
     try:
-        subprocess.run(["docker", "exec", "-d", CONTAINER, "sh", "-c", sh],
+        subprocess.run(["docker", "exec", "-d", "-e", f"CUDA_VISIBLE_DEVICES={gpu}", CONTAINER, "sh", "-c", sh],
                        capture_output=True, text=True, timeout=30, check=True)
     except Exception as e:  # noqa: BLE001
         job["status"] = "failed"
