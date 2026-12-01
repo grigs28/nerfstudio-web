@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.29"
+APP_VERSION = "1.1.30"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2333,9 +2333,18 @@ def stop_job(jid: str):
     # 只杀这个任务自己的进程（命令行里带 <jid>-<action>），避免误杀别的场景正在跑的任务
     kills = []
     if jid:
-        kills.append(f"pkill -f '{jid}-{act}'")
-        if act == "process" and scene:
+        kills.append(f"pkill -f '{jid}-{act}'")          # 带日志名的外层 sh
+    if scene:
+        # 真正干活的进程命令行里没有 jid，只有场景路径，需要单独匹配
+        if act == "train":
+            kills.append(f"pkill -f 'ns-train.*/outputs/{scene}/'")
+        elif act == "export":
+            kills.append(f"pkill -f 'ns-export.*/outputs/{scene}/'")
+        elif act == "viewer":
+            kills.append(f"pkill -f 'ns-viewer.*/outputs/{scene}/'")
+        elif act == "process":
             kills.append(f"pkill -f '[c]olmap.*{scene}'")
+            kills.append(f"pkill -f 'ns-process-data.*{scene}'")
     else:
         pat = {"viewer": "'[b]in/ns-viewer'",
                "train": "'[n]s-train'",
