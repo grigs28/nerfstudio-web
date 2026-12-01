@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.18"
+APP_VERSION = "1.1.19"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1724,14 +1724,25 @@ def run(action: str, request: Request, name: str, payload: dict | None = None):
     ACT_CN = {"process": "生成位姿", "train": "训练", "viewer": "查看", "export": "导出"}
 
     with _lock:
-        if _current["id"] and _jobs.get(_current["id"], {}).get("status") == "running":
-            cur = _jobs[_current["id"]]
+        cur_id = _current["id"]
+        cur = _jobs.get(cur_id) if cur_id else None
+        # 查看器不占「单任务」位：只有生成位姿/训练/导出互斥
+        if action != "viewer" and cur and cur.get("status") == "running" and cur.get("action") != "viewer":
             raise HTTPException(
                 409,
                 f"{cur.get('user') or '有人'} 正在跑「{ACT_CN.get(cur['action'], cur['action'])} · {cur['scene']}」，"
-                f"同一时间只能跑一个任务，请等他结束（或让他点「停止」）")
+                f"同一时间只能跑一个训练类任务，请等他结束（或让他点「停止」）")
         if action == "process":
             _cleanup_previous_outputs(name)
+        # 启动训练类任务前，让独立的查看器让位，把 7007 留给训练自带的查看器
+        viewers_to_stop = []
+        if action != "viewer":
+            for j in _jobs.values():
+                if j.get("action") == "viewer" and j.get("status") == "running":
+                    j["stopped"] = True
+                    j["status"] = "stopped"
+                    j["message"] = "已让位给新的训练任务"
+                    viewers_to_stop.append(j)
         jid = uuid.uuid4().hex[:12]
         exit_path = None
         if action != "viewer":
@@ -1747,9 +1758,18 @@ def run(action: str, request: Request, name: str, payload: dict | None = None):
                "log": str(log_path), "cmd": cmd, "started": time.time(), "ended": None,
                "returncode": None, "message": "", "user": who}
         _jobs[jid] = job
-        _current["id"] = jid
+        if action != "viewer":
+            _current["id"] = jid
 
+    if viewers_to_stop:
+        _stop_standalone_viewers()
     if action == "viewer":
+        if _viewer_up():
+            with _lock:
+                job["status"] = "failed"
+                job["message"] = "查看器已在运行（可能由训练任务提供），直接打开即可"
+                job["ended"] = time.time()
+            return job_summary(job)
         _start_viewer(job, log_path)
     else:
         _start_detached(job, inner, log_path, exit_path)
@@ -1948,6 +1968,15 @@ def _recover_loop():
             _recover_jobs()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _stop_standalone_viewers() -> None:
+    """停掉独立查看器进程（训练自带的 viewer 由 ns-train 提供，不受影响）"""
+    try:
+        subprocess.run(["docker", "exec", CONTAINER, "sh", "-c", "pkill -f '[b]in/ns-viewer'"],
+                       capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _viewer_up() -> bool:
