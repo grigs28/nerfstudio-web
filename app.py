@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.23"
+APP_VERSION = "1.1.24"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -2313,5 +2313,9 @@ def one(name: str):
     return scene_info(name)
 
 
-_recover_jobs()
-threading.Thread(target=_recover_loop, daemon=True).start()
+# 按用户要求：重启后不再认领任何历史任务，内存任务状态直接清空。
+# 仍在容器里跑的训练/位姿会继续执行，但界面不再跟踪它（避免历史任务"复活"搞乱列表）。
+# _recover_jobs() 保留函数定义以备手动排查，但不在启动时调用。
+if os.environ.get("RECOVER_JOBS", "0") == "1":
+    _recover_jobs()
+    threading.Thread(target=_recover_loop, daemon=True).start()
