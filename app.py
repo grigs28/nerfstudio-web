@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.20"
+APP_VERSION = "1.1.21"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -853,7 +853,8 @@ if (!ply) {
 } else {
   const name = ply.split('/').pop() || 'splat.ply';
   const loadUrl = new URL(base, location.origin);
-  loadUrl.searchParams.set('load', '/outputs/' + ply);
+  loadUrl.searchParams.set('content', '/outputs/' + ply);   // 2.x/3.x 的远程文件参数
+  loadUrl.searchParams.set('load', '/outputs/' + ply);      // 兼容部分版本
   loadUrl.searchParams.set('filename', name);
   const target = loadUrl.href;
   pill.innerHTML = '加载 <b>' + name.replace(/[&<>]/g, '') + '</b> · 0 秒 · <a href="' + target + '" target="_blank" rel="noopener noreferrer" style="color:#00F0FF">原始链接</a>';
