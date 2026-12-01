@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.21"
+APP_VERSION = "1.1.22"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -365,8 +365,8 @@ async def security_headers(request: Request, call_next):
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:; "
         # 查看器（Viser）跑在 7007，是不同端口；frame-src 要显式放行，否则浏览器显示"内容被屏蔽"
         "frame-src 'self' http://*:7007; frame-ancestors 'self'")
     return resp
@@ -852,38 +852,68 @@ if (!ply) {
   pill.innerHTML = '<b>缺少或非法的模型路径</b>，请回管理台重新点「SuperSplat 编辑」';
 } else {
   const name = ply.split('/').pop() || 'splat.ply';
+  const srcUrl = '/outputs/' + ply;
+  const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
   const loadUrl = new URL(base, location.origin);
-  loadUrl.searchParams.set('content', '/outputs/' + ply);   // 2.x/3.x 的远程文件参数
-  loadUrl.searchParams.set('load', '/outputs/' + ply);      // 兼容部分版本
   loadUrl.searchParams.set('filename', name);
-  const target = loadUrl.href;
-  pill.innerHTML = '加载 <b>' + name.replace(/[&<>]/g, '') + '</b> · 0 秒 · <a href="' + target + '" target="_blank" rel="noopener noreferrer" style="color:#00F0FF">原始链接</a>';
-  f.src = target;
+  let hooked = false, t0 = 0;
 
-  const t0 = Date.now();
-  let hooked = false;
-  const timer = setInterval(() => {
-    const sec = Math.round((Date.now() - t0) / 1000);
-    pill.firstChild && (pill.innerHTML = '加载 <b>' + name.replace(/[&<>]/g, '') + '</b> · ' + sec + ' 秒 · <a href="' + target + '" target="_blank" rel="noopener noreferrer" style="color:#00F0FF">原始链接</a>');
-    if (!hooked) {
-      try {
-        const w = f.contentWindow;
-        if (w && w.document && w.location.pathname.startsWith(base)) {
-          hooked = true;
-          w.addEventListener('error', e => addMsg('error', (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '')));
-          w.addEventListener('unhandledrejection', e => addMsg('promise', (e.reason && (e.reason.message || e.reason)) || 'unknown'));
-          const origErr = w.console.error, origWarn = w.console.warn;
-          w.console.error = function (...a) { addMsg('console', a.map(String).join(' ')); origErr.apply(w.console, a); };
-          w.console.warn = function (...a) { addMsg('warn', a.map(String).join(' ')); origWarn.apply(w.console, a); };
-          addMsg('info', '已挂上控制台监听');
+  function hookConsole() {
+    if (hooked) return;
+    try {
+      const w = f.contentWindow;
+      if (w && w.document && w.location.pathname.startsWith(base)) {
+        hooked = true;
+        w.addEventListener('error', e => addMsg('error', (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '')));
+        w.addEventListener('unhandledrejection', e => addMsg('promise', (e.reason && (e.reason.message || e.reason)) || 'unknown'));
+        const origErr = w.console.error, origWarn = w.console.warn;
+        w.console.error = function (...a) { addMsg('console', a.map(String).join(' ')); origErr.apply(w.console, a); };
+        w.console.warn = function (...a) { addMsg('warn', a.map(String).join(' ')); origWarn.apply(w.console, a); };
+        addMsg('info', '已挂上控制台监听');
+      }
+    } catch (e) {}
+  }
+
+  // 先在包装页把模型下载下来（带会话），再用 blob URL 交给编辑器，
+  // 避免编辑器内部 fetch 走不通，同时能看到下载进度。
+  async function load() {
+    try {
+      pill.innerHTML = '下载 <b>' + esc(name) + '</b> …';
+      const resp = await fetch(srcUrl, { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status + (resp.status === 401 ? '（会话过期，请重新登录管理台）' : ''));
+      const total = Number(resp.headers.get('content-length')) || 0;
+      let received = 0;
+      const chunks = [];
+      const reader = resp.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); received += value.length;
+        if (total) {
+          const pct = Math.round(received / total * 100);
+          pill.innerHTML = '下载 <b>' + esc(name) + '</b> · ' + (received / 1048576).toFixed(1) +
+            ' / ' + (total / 1048576).toFixed(1) + ' MB（' + pct + '%）';
+        } else {
+          pill.innerHTML = '下载 <b>' + esc(name) + '</b> · ' + (received / 1048576).toFixed(1) + ' MB';
         }
-      } catch (e) {}
+      }
+      const blob = new Blob(chunks);
+      const burl = URL.createObjectURL(blob);
+      loadUrl.searchParams.set('content', burl);
+      pill.innerHTML = '已下载 ' + (received / 1048576).toFixed(1) + ' MB，正在解码… <a href="' + srcUrl + '" download="' + esc(name) + '" style="color:#00F0FF">下载文件</a>';
+      f.src = loadUrl.href;
+      t0 = Date.now();
+      setInterval(() => {
+        hookConsole();
+        const sec = Math.round((Date.now() - t0) / 1000);
+        if (sec > 120 && !logBox.classList.contains('on')) addMsg('info', '120 秒仍未见画面；下方会显示编辑器报错');
+      }, 1000);
+    } catch (e) {
+      pill.innerHTML = '<b>加载失败</b>：' + esc(e.message);
+      addMsg('error', e.message);
     }
-    if (sec > 240 && logBox.classList.contains('on') === false) {
-      addMsg('info', '240 秒仍未见画面；下方会显示编辑器报错');
-    }
-  }, 1000);
-}
+  }
+  load();}
 </script></body></html>"""
 
 
