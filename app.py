@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.26"
+APP_VERSION = "1.1.27"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -149,6 +149,52 @@ def read_auth() -> dict:
     except Exception:  # noqa: BLE001
         pass
     return d
+
+
+SETTINGS_FILE = WEB / "settings.json"
+
+
+def read_settings() -> dict:
+    d = {}
+    try:
+        d = json.loads(SETTINGS_FILE.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        pass
+    if not isinstance(d, dict):
+        d = {}
+    try:
+        d["gpu"] = int(d.get("gpu", 2))
+    except (TypeError, ValueError):
+        d["gpu"] = 2
+    return d
+
+
+def write_settings(d: dict) -> None:
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, json.dumps(d, ensure_ascii=False, indent=2).encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, SETTINGS_FILE)
+    os.chmod(SETTINGS_FILE, 0o600)
+
+
+def gpu_list() -> list:
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.used,memory.total,utilization.gpu",
+                            "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+        out = []
+        for line in r.stdout.splitlines():
+            q = [x.strip() for x in line.split(",")]
+            if len(q) >= 5:
+                out.append({"index": int(q[0]), "name": q[1], "used": float(q[2]),
+                            "total": float(q[3]), "util": float(q[4])})
+        return out
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def check_password(username: str, password: str) -> bool:
@@ -933,6 +979,55 @@ def editor_page(request: Request):
         rel = str(ply.relative_to(OUT))
         html = html.replace("const PREPLY = '';", "const PREPLY = " + json.dumps(rel) + ";")
     return html
+
+
+@app.get("/api/settings")
+def get_settings(request: Request):
+    if not (request.session.get("user") or {}):
+        raise HTTPException(401, "未登录")
+    s = read_settings()
+    return {"gpu": s.get("gpu", 2),
+            "gpus": [g for g in gpu_list() if g["index"] in (0, 1, 2)]}
+
+
+@app.put("/api/settings")
+def put_settings(payload: dict, request: Request):
+    if not (request.session.get("user") or {}):
+        raise HTTPException(401, "未登录")
+    try:
+        gpu = int(payload.get("gpu", 2))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "gpu 必须是数字")
+    if gpu not in (0, 1, 2):
+        raise HTTPException(400, "GPU 只能是 0 / 1 / 2")
+    s = read_settings()
+    s["gpu"] = gpu
+    write_settings(s)
+    return {"ok": True, "gpu": gpu}
+
+
+@app.post("/api/account/password")
+def change_my_password(payload: dict, request: Request):
+    user = request.session.get("user") or {}
+    if not user:
+        raise HTTPException(401, "未登录")
+    if user.get("auth") != "local":
+        raise HTTPException(403, "统一登录用户请到 yz-login 修改密码")
+    old = payload.get("old") or ""
+    new = payload.get("new") or ""
+    if not check_password(user.get("username", ""), old):
+        raise HTTPException(400, "当前密码不正确")
+    if len(new) < 8:
+        raise HTTPException(400, "新密码至少 8 位")
+    d = read_auth()
+    salt = secrets.token_bytes(16)
+    d["salt"] = salt.hex()
+    d["hash"] = _hash_password(new, salt)
+    d["must_change"] = False
+    d["updated"] = int(time.time())
+    _write_auth(d)
+    request.session["user"]["must_change"] = False
+    return {"ok": True}
 
 
 @app.get("/api/me")
@@ -1750,7 +1845,8 @@ def run(action: str, request: Request, name: str, payload: dict | None = None):
         inner = (f"ns-process-data images --data {shlex.quote(to_container(src))} "
                  f"--output-dir {shlex.quote(to_container(sdir))} "
                  + " ".join(shlex.quote(a) for a in pargs))
-    cmd = ["docker", "exec", "-d", CONTAINER, "sh", "-c", inner]
+    gpu = read_settings().get("gpu", 2)
+    cmd = ["docker", "exec", "-d", "-e", f"CUDA_VISIBLE_DEVICES={gpu}", CONTAINER, "sh", "-c", inner]
 
     u = request.session.get("user") or {}
     who = u.get("display_name") or u.get("username") or "管理员"

@@ -132,6 +132,7 @@ a#viewer:hover{text-decoration:underline}
   <span class="hint">GPU2 · splatfacto</span>
   <button id="restartBtn" onclick="restartContainer()" title="训练报 CUDA/NVML 错误时点这里">重启容器</button>
   <span id="who" class="tag" style="margin-left:auto;display:none"></span>
+  <button id="settingsBtn" onclick="openSettings()">设置</button>
   <a id="logout" href="/logout" style="padding:4px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--fg)" title="退出登录（同时退出 yz-login）">退出登录</a>
   <span id="ver" class="hint" style="font-family:ui-monospace,monospace"></span>
 </header>
@@ -316,7 +317,7 @@ function decorateStatic() {
     if (b && !b.querySelector('svg')) b.insertAdjacentHTML('afterbegin', svgIcon(ic, size));
   };
   add('#restartBtn', 'refresh'); add('#stopBtn', 'stop'); add('#createBtn', 'plus');
-  add('#backBtn', 'back'); add('#delAllBtn', 'trash', 14);
+  add('#backBtn', 'back'); add('#delAllBtn', 'trash', 14); add('#settingsBtn', 'gear', 14);
   add('#tabJob', 'log', 14); add('#tabDocker', 'log', 14);
   add('#logout', 'logout', 14); add('#viewer', 'eye', 14); add('#viewerLink', 'eye', 12);
 }
@@ -344,6 +345,115 @@ async function saveSceneParams(s, patch) {
     {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch)});
   s.params = r.params;
   return r.params;
+}
+
+async function openSettings() {
+  let d = { gpu: 2, gpus: [] };
+  try { d = await api('/api/settings'); } catch (e) { toast('读取设置失败：' + e.message); return; }
+  let me = {};
+  try { me = await (await fetch('/api/me')).json(); } catch (e) {}
+  const user = me.user || {};
+
+  const mask = el('div');
+  mask.style.cssText = 'position:fixed;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;justify-content:center;z-index:85';
+  const card = el('div', {class: 'card'});
+  card.style.cssText = 'width:min(560px,94vw);max-height:88vh;overflow:auto;margin:0';
+  const head = el('div');
+  head.innerHTML = '<b style="font-size:18px">设置</b>';
+  const sub = el('div', {class: 'hint'});
+  sub.textContent = '当前用户：' + (user.display_name || user.username || '-');
+  sub.style.margin = '4px 0 12px';
+  card.append(head, sub);
+
+  const secTitle = (t) => {
+    const x = el('div');
+    x.textContent = t;
+    x.style.cssText = 'font-weight:700;margin:14px 0 8px;color:var(--acc);font-size:14px';
+    return x;
+  };
+  const input = (type, ph) => {
+    const i = el('input', {type, placeholder: ph});
+    i.style.cssText = 'width:100%;margin:4px 0;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px 10px;font:inherit';
+    return i;
+  };
+
+  // 账户
+  card.append(secTitle('账户'));
+  if (user.auth === 'local') {
+    const oldIn = input('password', '当前密码');
+    const newIn = input('password', '新密码（至少 8 位）');
+    const repIn = input('password', '确认新密码');
+    const savePwd = btn('修改密码', 'check');
+    savePwd.onclick = async () => {
+      if (!newIn.value || newIn.value !== repIn.value) return toast('两次输入的新密码不一致');
+      try {
+        await api('/api/account/password', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({old: oldIn.value, new: newIn.value})});
+        toast('密码已修改');
+        oldIn.value = newIn.value = repIn.value = '';
+      } catch (e) { toast('修改失败：' + e.message); }
+    };
+    card.append(oldIn, newIn, repIn, savePwd);
+  } else {
+    const p = el('div', {class: 'hint'});
+    p.textContent = '当前是统一登录账号，请到 yz-login 修改密码。';
+    card.append(p);
+  }
+
+  // GPU
+  card.append(secTitle('训练 GPU'));
+  const gsel = el('select');
+  gsel.style.cssText = 'width:100%;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px 10px;font:inherit';
+  const gpus = d.gpus || [];
+  if (gpus.length) {
+    gpus.forEach(g => {
+      const o = new Option(`GPU${g.index} · ${g.name} · ${(g.used / 1024).toFixed(1)}/${(g.total / 1024).toFixed(0)} GB · ${g.util.toFixed(0)}%`, String(g.index));
+      if (g.index === d.gpu) o.selected = true;
+      gsel.append(o);
+    });
+  } else {
+    gsel.append(new Option('（未读到 GPU，默认 GPU2）', '2'));
+  }
+  const saveGpu = btn('保存 GPU 设置', 'check', 'primary');
+  saveGpu.onclick = async () => {
+    try {
+      await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({gpu: parseInt(gsel.value, 10)})});
+      toast('已设置，下次任务生效');
+    } catch (e) { toast('保存失败：' + e.message); }
+  };
+  const gHint = el('div', {class: 'hint'});
+  gHint.textContent = '下次启动的训练/位姿使用该卡。GPU3 被其他业务占用，不在列表中；GPU0/1 目前空闲。';
+  card.append(gsel, gHint, saveGpu);
+
+  // 界面
+  card.append(secTitle('界面'));
+  const refIn = el('input', {type: 'number', min: '2', max: '60'});
+  refIn.value = refreshSec;
+  refIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
+  const saveRef = btn('应用刷新间隔', 'refresh');
+  saveRef.onclick = () => {
+    let v = parseInt(refIn.value || '4', 10);
+    v = Math.max(2, Math.min(60, v));
+    refreshSec = v;
+    localStorage.setItem('ms_refresh_sec', String(v));
+    clearInterval(_refreshTimer);
+    _refreshTimer = setInterval(refresh, v * 1000);
+    toast('刷新间隔已设为 ' + v + ' 秒');
+  };
+  const refRow = el('div', {class: 'row'});
+  refRow.append(refIn, saveRef);
+  const refHint = el('div', {class: 'hint'});
+  refHint.textContent = '页面自动刷新间隔（2~60 秒）';
+  card.append(refRow, refHint);
+
+  const close = btn('关闭', 'close');
+  close.style.marginTop = '16px';
+  close.onclick = () => mask.remove();
+  mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  card.append(close);
+  mask.append(card);
+  document.body.append(mask);
 }
 
 function openParams(scene) {
@@ -1259,7 +1369,9 @@ async function refresh() {
 decorateStatic();
 refresh();
 whoami();
-setInterval(refresh, 4000);
+let refreshSec = parseInt(localStorage.getItem('ms_refresh_sec') || '4', 10);
+if (!(refreshSec >= 2 && refreshSec <= 60)) refreshSec = 4;
+let _refreshTimer = setInterval(refresh, refreshSec * 1000);
 setInterval(() => { if (selJobId) renderJob(); }, 2500);
 </script>
 </body>
