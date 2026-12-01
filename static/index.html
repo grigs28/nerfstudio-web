@@ -414,44 +414,43 @@ async function openSettings() {
   } else {
     gsel.append(new Option('（未读到 GPU，默认 GPU2）', '2'));
   }
-  const saveGpu = btn('保存 GPU 设置', 'check', 'primary');
-  saveGpu.onclick = async () => {
-    try {
-      await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({gpu: parseInt(gsel.value, 10)})});
-      toast('已设置，下次任务生效');
-    } catch (e) { toast('保存失败：' + e.message); }
-  };
   const gHint = el('div', {class: 'hint'});
   gHint.textContent = '下次启动的训练/位姿使用该卡。GPU3 被其他业务占用，不在列表中；GPU0/1 目前空闲。';
-  card.append(gsel, gHint, saveGpu);
+  card.append(gsel, gHint);
 
   // 界面
   card.append(secTitle('界面'));
   const refIn = el('input', {type: 'number', min: '2', max: '60'});
   refIn.value = refreshSec;
   refIn.style.cssText = 'width:90px;background:#0c0e12;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:7px 8px;font:inherit';
-  const saveRef = btn('应用刷新间隔', 'refresh');
-  saveRef.onclick = () => {
+  const refRow = el('div', {class: 'row'});
+  refRow.append(refIn);
+  const refHint = el('div', {class: 'hint'});
+  refHint.textContent = '页面自动刷新间隔（2~60 秒），点底部「保存」生效';
+  card.append(refRow, refHint);
+
+  const save = btn('保存', 'check', 'primary');
+  save.onclick = async () => {
+    try {
+      await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({gpu: parseInt(gsel.value, 10)})});
+    } catch (e) { toast('保存失败：' + e.message); return; }
     let v = parseInt(refIn.value || '4', 10);
     v = Math.max(2, Math.min(60, v));
     refreshSec = v;
     localStorage.setItem('ms_refresh_sec', String(v));
     clearInterval(_refreshTimer);
     _refreshTimer = setInterval(refresh, v * 1000);
-    toast('刷新间隔已设为 ' + v + ' 秒');
+    toast('设置已保存');
+    mask.remove();
   };
-  const refRow = el('div', {class: 'row'});
-  refRow.append(refIn, saveRef);
-  const refHint = el('div', {class: 'hint'});
-  refHint.textContent = '页面自动刷新间隔（2~60 秒）';
-  card.append(refRow, refHint);
-
   const close = btn('关闭', 'close');
-  close.style.marginTop = '16px';
   close.onclick = () => mask.remove();
+  const foot = el('div', {class: 'row'});
+  foot.style.marginTop = '16px';
+  foot.append(save, close);
   mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
-  card.append(close);
+  card.append(foot);
   mask.append(card);
   document.body.append(mask);
 }
