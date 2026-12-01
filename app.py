@@ -96,7 +96,7 @@ def ensure_admin(request: Request):
     if not u.get("is_admin"):
         raise HTTPException(403, "需要管理员权限")
 
-APP_VERSION = "1.1.22"
+APP_VERSION = "1.1.23"
 
 app = FastAPI(title="Nerfstudio 管理台")
 app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
@@ -1785,6 +1785,10 @@ def run(action: str, request: Request, name: str, payload: dict | None = None):
                 pass
             log_path = jd / f"{jid}-{action}.log"
             exit_path = jd / f"{jid}-{action}.exit"
+            try:
+                (jd / f"{jid}.owner").write_text(who, "utf-8")
+            except OSError:
+                pass
         job = {"id": jid, "scene": name, "scene_name": scene_display(name), "action": action, "status": "starting",
                "log": str(log_path), "cmd": cmd, "started": time.time(), "ended": None,
                "returncode": None, "message": "", "user": who}
@@ -1974,16 +1978,18 @@ def _recover_jobs():
             if time.time() - mt > 12 * 3600:
                 continue
             state = _proc_state({"action": action, "id": jid})
-            if state is False:
-                continue            # 确认进程没了，不恢复（避免把历史日志当成在跑的任务）
-            if state is None and time.time() - mt > 30 * 60:
-                continue            # 判断不了且日志很旧，也不恢复
+            if state is not True:
+                continue            # 只认领确认还在跑的进程；历史/僵尸日志一律不恢复
             with _lock:
                 if jid in _jobs:
                     continue        # 已经恢复过，别重复
+            try:
+                owner = (ld / f"{jid}.owner").read_text("utf-8").strip() or "（重启前发起）"
+            except Exception:  # noqa: BLE001
+                owner = "（重启前发起）"
             job = {"id": jid, "scene": sc.name, "action": action, "status": "running",
                    "log": str(logf), "cmd": [], "started": mt, "ended": None,
-                   "returncode": None, "message": "（服务重启后恢复）", "user": "（重启前发起）"}
+                   "returncode": None, "message": "（服务重启后恢复）", "user": owner}
             with _lock:
                 _jobs[jid] = job
                 if _current["id"] is None:
